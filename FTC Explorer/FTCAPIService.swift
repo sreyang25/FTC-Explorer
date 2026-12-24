@@ -1,0 +1,72 @@
+import Foundation
+import Supabase
+
+nonisolated struct FTCAPIService: Sendable {
+    let client: SupabaseClient
+
+    func fetchTeam(number: Int, season: Int? = nil) async throws -> Team {
+        guard number > 0 else { throw FTCError.invalidNumber }
+        let response = try await request("teamNumber", value: number, season: season)
+        guard let team = response.teams.first(where: { $0.id == number }) else {
+            throw FTCError.notFound
+        }
+        return team
+    }
+
+    func fetchTeams(page: Int) async throws -> TeamPage {
+        let response = try await request("page", value: page)
+        guard response.pageCurrent == page else { throw FTCError.invalidResponse }
+        return response
+    }
+
+    private struct Failure: Decodable {
+        let status: Int?
+        let error: String?
+    }
+
+    private func request(_ parameter: String, value: Int, season: Int? = nil) async throws -> TeamPage {
+        var query = [URLQueryItem(name: parameter, value: String(value))]
+        if let season { query.append(URLQueryItem(name: "season", value: String(season))) }
+        let lookup = parameter == "teamNumber"
+        do {
+            // The SDK supplies apikey and attaches a bearer JWT when a session exists.
+            let response: TeamPage = try await client.functions.invoke(
+                "ftc-api",
+                options: .init(method: .get, query: query)
+            )
+            guard response.success else { throw FTCError.unavailable }
+            return response
+        } catch FunctionsError.httpError(let code, let data) {
+            switch code {
+            case 401, 403: throw FTCError.unauthorized
+            case 429: throw FTCError.rateLimited
+            default:
+                let failure = try? JSONDecoder().decode(Failure.self, from: data)
+                if lookup, failure?.error == "Invalid team number" { throw FTCError.invalidNumber }
+                if lookup, failure?.status == 404 { throw FTCError.notFound }
+                if lookup, failure?.status == 400 { throw FTCError.lookupRejected }
+                throw FTCError.unavailable
+            }
+        } catch is DecodingError {
+            throw FTCError.invalidResponse
+        } catch FunctionsError.relayError {
+            throw FTCError.unavailable
+        }
+    }
+}
+
+nonisolated enum FTCError: LocalizedError {
+    case invalidNumber, notFound, lookupRejected, unauthorized, rateLimited, unavailable, invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidNumber: "Enter a valid FTC team number."
+        case .notFound: "No team found for that number."
+        case .lookupRejected: "FIRST couldn’t look up this team. Check the number or try again."
+        case .unauthorized: "Access to FTC teams was denied. Check your Supabase session or app configuration."
+        case .rateLimited: "Too many requests. Wait a moment and try again."
+        case .unavailable: "The FTC team service is unavailable. Please try again later."
+        case .invalidResponse: "Couldn’t read the team data. Please try again later."
+        }
+    }
+}

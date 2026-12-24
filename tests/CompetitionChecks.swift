@@ -1,0 +1,101 @@
+// Compile alongside FTCModels.swift, CompetitionModels.swift and CompetitionHistory.swift.
+// Pass a directory containing live-<query>.json files from the deployed GET routes.
+import Foundation
+
+@main
+struct CompetitionChecks {
+    static func main() throws {
+        let decoder = JSONDecoder()
+        let upcoming = """
+        {"season":2026,"eventCode":"ABC","level":"qual","schedule":[
+          {"matchNumber":1,"scoreRedFinal":null,"teams":[{"station":"Red1","teamNumber":null}]},
+          {"matchNumber":2,"scoreRedFinal":0,"scoreBlueFinal":0}
+        ]}
+        """
+        let schedule = try decoder.decode(FTCEventSchedule.self, from: Data(upcoming.utf8))
+        precondition(schedule.schedule[0].scoreRedFinal == nil)
+        precondition(schedule.schedule[1].scoreRedFinal == 0)
+        let games = """
+        [
+          {"scoreRedFinal":5,"scoreBlueFinal":2,"teams":[{"teamNumber":7,"station":"Red1"}]},
+          {"scoreRedFinal":5,"scoreBlueFinal":2,"teams":[{"teamNumber":7,"station":"Blue2"}]},
+          {"scoreRedFinal":0,"scoreBlueFinal":0,"teams":[{"teamNumber":7,"station":"Blue1"}]},
+          {"scoreRedFinal":9,"scoreBlueFinal":2,"teams":[{"teamNumber":7,"station":"Red1","onField":false}]},
+          {"scoreRedFinal":null,"scoreBlueFinal":2,"teams":[{"teamNumber":7,"station":"Red1"}]}
+        ]
+        """
+        let played = try decoder.decode([FTCMatch].self, from: Data(games.utf8))
+        let summary = TeamRecord(matches: played.compactMap { TeamAppearance($0, team: 7) })
+        precondition(summary.record == "1–1–1" && summary.highest == 5 && summary.average == 7.0 / 3)
+        precondition(TeamRecord(matches: []).average == nil)
+        print("Unplayed, zero scores, alliance sides, off-field teams and ties passed")
+        guard CommandLine.arguments.count == 2 else { return }
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        var checked = Set<String>()
+        var qualifier: [FTCMatch] = []
+        var breakdowns: [FTCScoreDetails] = []
+        for file in files where file.lastPathComponent.hasPrefix("live-") && file.pathExtension == "json" {
+            let data = try Data(contentsOf: file)
+            struct Header: Decodable {
+                let success: Bool
+                let resource: String?
+                let available: Bool?
+            }
+            let header = try decoder.decode(Header.self, from: data)
+            precondition(header.success)
+            let count: Int
+            switch header.resource {
+            case "events":
+                count = try decoder.decode(FTCEventList.self, from: data).events.count
+            case "schedule":
+                count = try decoder.decode(FTCEventSchedule.self, from: data).schedule.count
+            case "matches":
+                let results = try decoder.decode(FTCMatchResults.self, from: data)
+                count = results.matches.count
+                if results.season == 2026 && results.eventCode == "USCANOSJQ" && results.level == nil {
+                    qualifier = results.matches
+                }
+            case "scores":
+                let scores = try decoder.decode(FTCScoreDetails.self, from: data)
+                count = scores.matchScores.count
+                if scores.season == 2026 && scores.eventCode == "USCANOSJQ" { breakdowns.append(scores) }
+                let encoded = try JSONEncoder().encode(scores)
+                let source = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let result = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+                let sourceScores = source?["matchScores"] as? [[String: Any]]
+                let resultScores = result?["matchScores"] as? [[String: Any]]
+                for (before, after) in zip(sourceScores ?? [], resultScores ?? []) {
+                    let original = before["alliances"] as? NSArray
+                    precondition(original == after["alliances"] as? NSArray)
+                }
+            case "rankings":
+                count = try decoder.decode(FTCEventRankings.self, from: data).rankings.count
+            case nil:
+                let page = try decoder.decode(TeamPage.self, from: data)
+                count = page.teams.count
+                precondition(count == page.teamCountPage)
+            default: fatalError("Unknown resource")
+            }
+            if let available = header.available { precondition(available == (count > 0)) }
+            checked.insert(header.resource ?? "teams")
+            print(file.lastPathComponent, count)
+        }
+        if !qualifier.isEmpty {
+            let record = TeamRecord(matches: qualifier.compactMap { TeamAppearance($0, team: 7641) })
+            precondition(record.record == "4–4–0" && record.matches.count == 8)
+            precondition(record.average == 72.25 && record.highest == 90)
+            for match in qualifier {
+                let details = breakdowns.compactMap { match.breakdown(in: $0) }
+                precondition(details.count == 1)
+                for alliance in details[0].alliances ?? [] {
+                    guard case .text(let name) = alliance["alliance"], let side = Alliance(rawValue: name),
+                          case .number(let total) = alliance["totalPoints"] else { preconditionFailure() }
+                    precondition(match.score(side) == Int(total))
+                }
+            }
+            print("Team 7641 record, scores and all 32 match breakdowns passed")
+        }
+        precondition(checked == ["teams", "events", "schedule", "matches", "scores", "rankings"])
+    }
+}

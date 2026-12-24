@@ -1,41 +1,5 @@
 import SwiftUI
 
-// MARK: - Team Model
-
-struct Team: Identifiable {
-    let id: Int
-    let name: String
-    let location: String
-    let averageScore: Int
-    let robotName: String
-}
-
-// MARK: - Sample Data
-
-let sampleTeams: [Team] = [
-    Team(
-        id: 12345,
-        name: "Example Robotics",
-        location: "California",
-        averageScore: 120,
-        robotName: "Atlas"
-    ),
-    Team(
-        id: 67890,
-        name: "Cyber Knights",
-        location: "Texas",
-        averageScore: 105,
-        robotName: "Nova"
-    ),
-    Team(
-        id: 24680,
-        name: "Tech Titans",
-        location: "Washington",
-        averageScore: 95,
-        robotName: "Titan"
-    )
-]
-
 struct ContentView: View {
     var body: some View {
         TabView {
@@ -50,7 +14,7 @@ struct ContentView: View {
     }
 }
 
-private struct ExplorerBackdrop: View {
+struct ExplorerBackdrop: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -78,7 +42,7 @@ private struct ExplorerBackdrop: View {
     }
 }
 
-private struct GlassPanel: View {
+struct GlassPanel: View {
     var interactive = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -114,16 +78,11 @@ private struct GlassPanel: View {
 }
 
 struct ExploreView: View {
-    @State private var searchText = ""
-
-    private var results: [Team] {
-        sampleTeams.filter {
-            searchText.isEmpty || String($0.id).contains(searchText)
-                || $0.name.localizedCaseInsensitiveContains(searchText)
-        }
-    }
+    @State private var model = ExploreViewModel()
 
     var body: some View {
+        let results = model.results
+        let searchText = model.query
         NavigationStack {
             List {
                 if searchText.isEmpty {
@@ -145,23 +104,67 @@ struct ExploreView: View {
                             .listRowBackground(GlassPanel(interactive: true).padding(.vertical, 5))
                         }
                     } header: {
-                        Text(searchText.isEmpty ? "Featured Teams" : "Results (\(results.count))")
+                        Text(searchText.isEmpty ? "Teams" : "Results (\(results.count))")
                             .font(.title2.bold())
                             .foregroundStyle(.primary)
                             .textCase(nil)
                     }
                 }
+                status(hasResults: !results.isEmpty)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background { ExplorerBackdrop() }
-            .overlay {
-                if results.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
-                }
-            }
             .navigationTitle("FTC Explorer")
-            .searchable(text: $searchText, prompt: "Team name or number")
+            .searchable(text: $model.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Team name or number")
+        }
+    }
+
+    @ViewBuilder
+    private func status(hasResults: Bool) -> some View {
+        if model.isNumberSearch {
+            switch model.lookup {
+            case .loading:
+                ProgressView("Searching teams…")
+                    .task(id: model.searchText) { await model.search() }
+            case .failed(let message):
+                retry(message, action: model.retrySearch)
+            case .missing:
+                ContentUnavailableView.search(text: model.query)
+            case .invalid:
+                Text(FTCError.invalidNumber.localizedDescription)
+            case .found:
+                EmptyView()
+            }
+        } else if model.needsPage {
+            if let message = model.pageError {
+                retry(message, action: model.retryPage)
+            } else {
+                ProgressView("Loading teams…")
+                    .task(id: model.nextPage) { await model.loadNextPage() }
+            }
+        } else if model.query.isEmpty {
+            if !hasResults {
+                ContentUnavailableView("No teams available", systemImage: "person.3")
+            }
+        } else {
+            if !hasResults {
+                ContentUnavailableView.search(text: model.query)
+            }
+            Text("Name search covers loaded teams only. Enter a team number to search all teams.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    private func retry(_ message: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 12) {
+            Text(message).multilineTextAlignment(.center)
+            Button("Retry", action: action).buttonStyle(.glass)
         }
     }
 }
@@ -212,19 +215,17 @@ private struct SeasonBanner: View {
     }
 }
 
-private struct TeamBadge: View {
+struct TeamBadge: View {
     let team: Team
     @ScaledMetric var size = 44.0
 
     var body: some View {
-        let color: Color = switch team.id {
-        case 67890: .purple
-        case 24680: .teal
-        default: .indigo
-        }
-        Image(systemName: String(team.name.prefix(1)).lowercased() + ".circle.fill")
+        let initial = team.name.prefix(1).lowercased()
+        let symbol = initial.range(of: "^[a-z0-9]$", options: .regularExpression) == nil
+            ? "person.3.fill" : initial + ".circle.fill"
+        Image(systemName: symbol)
             .font(.system(size: size))
-            .foregroundStyle(color.gradient)
+            .foregroundStyle(Color.indigo.gradient)
             .accessibilityHidden(true)
     }
 }
@@ -246,56 +247,17 @@ private struct TeamRow: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 0) {
-                Text("\(team.averageScore)")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
-                Text("Avg").font(.caption).foregroundStyle(.secondary)
+            if let score = team.averageScore {
+                VStack(spacing: 0) {
+                    Text("\(score)")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                    Text("Avg").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Average score \(score)")
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Average score \(team.averageScore)")
         }
         .padding(.vertical, 8)
-    }
-}
-
-struct TeamDetailView: View {
-    let team: Team
-
-    var body: some View {
-        List {
-            VStack(spacing: 8) {
-                TeamBadge(team: team).scaleEffect(1.5).padding()
-                Text(team.name).font(.title.bold())
-                Text("Team \(String(team.id)) · \(team.location)")
-                    .foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-
-            Section("Performance") {
-                LabeledContent {
-                    Text("\(team.averageScore)")
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(.primary)
-                } label: {
-                    Label("Average score", systemImage: "chart.bar.fill")
-                }
-                .listRowBackground(GlassPanel())
-            }
-            Section("Robot Profile") {
-                Label(team.robotName, systemImage: "gearshape.2.fill")
-                    .font(.headline)
-                    .listRowBackground(GlassPanel())
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background { ExplorerBackdrop() }
-        .navigationTitle("Team Profile")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ShareLink(item: "FTC Team #\(team.id) · \(team.name) · \(team.location)\nRobot: \(team.robotName)\nAverage score: \(team.averageScore)")
-        }
     }
 }
 
@@ -326,22 +288,6 @@ struct StatsView: View {
             )
             .modifier(GlassPlaceholder())
             .navigationTitle("Stats")
-        }
-    }
-}
-
-// MARK: - Events Screen
-
-struct EventsView: View {
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView(
-                "Events",
-                systemImage: "calendar",
-                description: Text("Upcoming FTC competitions will appear here.")
-            )
-            .modifier(GlassPlaceholder())
-            .navigationTitle("Events")
         }
     }
 }
