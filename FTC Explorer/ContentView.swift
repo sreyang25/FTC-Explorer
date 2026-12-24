@@ -50,6 +50,69 @@ struct ContentView: View {
     }
 }
 
+private struct ExplorerBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemGroupedBackground)
+            if scheme == .light && !reduceTransparency {
+                MeshGradient(
+                    width: 3, height: 3,
+                    points: [
+                        [0, 0], [0.5, 0], [1, 0],
+                        [0, 0.36], [0.66, 0.55], [1, 0.68],
+                        [0, 1], [0.5, 1], [1, 1]
+                    ],
+                    colors: [
+                        .indigo, .blue, .cyan,
+                        .purple, .clear, .teal,
+                        .clear, .indigo, .blue
+                    ]
+                )
+                .opacity(0.34)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+private struct GlassPanel: View {
+    var interactive = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        if reduceTransparency {
+            shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
+        } else {
+            let glass: Glass = interactive ? .clear.interactive() : .clear
+            let dark = scheme == .dark
+            shape.fill(LinearGradient(
+                colors: [.white.opacity(dark ? 0.11 : 0.14),
+                         .white.opacity(dark ? 0.045 : 0.14)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ))
+                .glassEffect(glass, in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: dark
+                                ? [.white.opacity(0.45), .clear, .white.opacity(0.06), .white.opacity(0.28)]
+                                : [.white.opacity(0.58), .clear, .white.opacity(0.24)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+                    .allowsHitTesting(false)
+                }
+                .shadow(color: dark ? .clear : .indigo.opacity(0.10), radius: 8, y: 4)
+        }
+    }
+}
+
 struct ExploreView: View {
     @State private var searchText = ""
 
@@ -75,7 +138,11 @@ struct ExploreView: View {
                                 TeamDetailView(team: team)
                             } label: {
                                 TeamRow(team: team)
+                                    .padding(.vertical, 6)
                             }
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(GlassPanel(interactive: true).padding(.vertical, 5))
                         }
                     } header: {
                         Text(searchText.isEmpty ? "Featured Teams" : "Results (\(results.count))")
@@ -86,6 +153,8 @@ struct ExploreView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background { ExplorerBackdrop() }
             .overlay {
                 if results.isEmpty {
                     ContentUnavailableView.search(text: searchText)
@@ -98,11 +167,16 @@ struct ExploreView: View {
 }
 
 private struct SeasonBanner: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Label("Current season", systemImage: "calendar")
                 .font(.subheadline.weight(.medium))
-                .padding(.bottom, 20)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .glassEffect(.clear, in: .capsule)
+                .padding(.bottom, 14)
             Text("BIOBUZZ")
                 .font(.system(.largeTitle, design: .rounded, weight: .heavy))
                 .minimumScaleFactor(0.65)
@@ -115,7 +189,9 @@ private struct SeasonBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .trailing) {
-                LinearGradient(colors: [Color(red: 0.08, green: 0.08, blue: 0.3),
+                LinearGradient(colors: scheme == .dark
+                               ? [Color(white: 0.12), Color(white: 0.19), Color(white: 0.32)]
+                               : [Color(red: 0.08, green: 0.08, blue: 0.3),
                                         .indigo, .cyan],
                                startPoint: .leading, endPoint: .bottomTrailing)
                 ZStack {
@@ -205,12 +281,16 @@ struct TeamDetailView: View {
                 } label: {
                     Label("Average score", systemImage: "chart.bar.fill")
                 }
+                .listRowBackground(GlassPanel())
             }
             Section("Robot Profile") {
                 Label(team.robotName, systemImage: "gearshape.2.fill")
                     .font(.headline)
+                    .listRowBackground(GlassPanel())
             }
         }
+        .scrollContentBackground(.hidden)
+        .background { ExplorerBackdrop() }
         .navigationTitle("Team Profile")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -218,6 +298,22 @@ struct TeamDetailView: View {
         }
     }
 }
+
+private struct GlassPlaceholder: ViewModifier {
+    func body(content: Content) -> some View {
+        ScrollView {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 16)
+                .background { GlassPanel() }
+                .padding(20)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .background { ExplorerBackdrop() }
+    }
+}
+
 // MARK: - Stats Screen
 
 struct StatsView: View {
@@ -228,6 +324,7 @@ struct StatsView: View {
                 systemImage: "chart.bar.xaxis",
                 description: Text("FTC team and competition statistics will appear here.")
             )
+            .modifier(GlassPlaceholder())
             .navigationTitle("Stats")
         }
     }
@@ -243,6 +340,7 @@ struct EventsView: View {
                 systemImage: "calendar",
                 description: Text("Upcoming FTC competitions will appear here.")
             )
+            .modifier(GlassPlaceholder())
             .navigationTitle("Events")
         }
     }
@@ -258,6 +356,7 @@ struct CommunityView: View {
                 systemImage: "person.2",
                 description: Text("Connect with other FTC teams here.")
             )
+            .modifier(GlassPlaceholder())
             .navigationTitle("Community")
         }
     }
@@ -273,6 +372,7 @@ struct ProfileView: View {
                 systemImage: "person.crop.circle",
                 description: Text("Your team and account information will appear here.")
             )
+            .modifier(GlassPlaceholder())
             .navigationTitle("Profile")
         }
     }
