@@ -36,332 +36,188 @@ let sampleTeams: [Team] = [
     )
 ]
 
-// MARK: - App Tabs
-
-enum AppTab: String, CaseIterable, Identifiable {
-    case explore = "Explore"
-    case stats = "Stats"
-    case events = "Events"
-    case community = "Community"
-    case profile = "Profile"
-
-    var id: String { rawValue }
-
-    var symbol: String {
-        switch self {
-        case .explore: return "safari"
-        case .stats: return "chart.bar.xaxis"
-        case .events: return "calendar"
-        case .community: return "person.2"
-        case .profile: return "person.crop.circle"
-        }
-    }
-}
-
-// MARK: - Main Content View
-
 struct ContentView: View {
-    @State private var selectedTab: AppTab = .explore
-
     var body: some View {
-        Group {
-            switch selectedTab {
-            case .explore:
-                ExploreView()
-            case .stats:
-                StatsView()
-            case .events:
-                EventsView()
-            case .community:
-                CommunityView()
-            case .profile:
-                ProfileView()
-            }
+        TabView {
+            Tab("Explore", systemImage: "safari") { ExploreView() }
+            Tab("Stats", systemImage: "chart.bar.xaxis") { StatsView() }
+            Tab("Events", systemImage: "calendar") { EventsView() }
+            Tab("Community", systemImage: "person.2") { CommunityView() }
+            Tab("Profile", systemImage: "person.crop.circle") { ProfileView() }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 4) {
-                    ForEach(AppTab.allCases) { tab in
-                        Button {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-                                selectedTab = tab
-                            }
-                        } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: tab.symbol)
-                                    .font(.system(size: 19, weight: .medium))
-
-                                Text(tab.rawValue)
-                                    .font(.system(size: 10, weight: .medium))
-                            }
-                            .foregroundStyle(
-                                selectedTab == tab ? Color.primary : Color.secondary
-                            )
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(
-                            selectedTab == tab
-                                ? .regular
-                                : .clear,
-                            in: Capsule()
-                        )
-                    }
-                }
-                .padding(6)
-                .glassEffect(.regular, in: Capsule())
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tint(.indigo)
     }
 }
-
-// MARK: - Explore Screen
 
 struct ExploreView: View {
     @State private var searchText = ""
 
-    var filteredTeams: [Team] {
-        if searchText.isEmpty {
-            return sampleTeams
-        }
-
-        return sampleTeams.filter {
-            String($0.id).contains(searchText) ||
-            $0.name.localizedCaseInsensitiveContains(searchText)
+    private var results: [Team] {
+        sampleTeams.filter {
+            searchText.isEmpty || String($0.id).contains(searchText)
+                || $0.name.localizedCaseInsensitiveContains(searchText)
         }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-
-                    // Header
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("FTC EXPLORER")
-                            .font(.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(.blue)
-
-                        Text("Discover FTC.")
-                            .font(.largeTitle.bold())
-
-                        Text("Teams, robots, and competition data.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    // Season Section
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CURRENT SEASON")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.secondary)
-
-                        Text("2026–2027")
-                            .font(.largeTitle.bold())
-
-                        Text("BIOBUZZ")
-                            .font(.headline)
-                            .foregroundStyle(.blue)
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        RoundedRectangle(cornerRadius: 24)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.blue.opacity(0.15),
-                                        Color.cyan.opacity(0.07)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    }
-
-                    // Teams
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("Featured Teams")
-                                .font(.title2.bold())
-
-                            Spacer()
-
-                            Text("\(filteredTeams.count) teams")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        ForEach(filteredTeams) { team in
+            List {
+                if searchText.isEmpty {
+                    SeasonBanner()
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                if !results.isEmpty {
+                    Section {
+                        ForEach(results) { team in
                             NavigationLink {
                                 TeamDetailView(team: team)
                             } label: {
-                                TeamCard(team: team)
+                                TeamRow(team: team)
                             }
-                            .buttonStyle(.plain)
                         }
-
-                        if filteredTeams.isEmpty {
-                            ContentUnavailableView.search(
-                                text: searchText
-                            )
-                        }
+                    } header: {
+                        Text(searchText.isEmpty ? "Featured Teams" : "Results (\(results.count))")
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
                     }
                 }
-                .padding()
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(
-                text: $searchText,
-                prompt: "Search teams or numbers"
-            )
+            .listStyle(.insetGrouped)
+            .overlay {
+                if results.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                }
+            }
+            .navigationTitle("FTC Explorer")
+            .searchable(text: $searchText, prompt: "Team name or number")
         }
     }
 }
 
-// MARK: - Team Card
+private struct SeasonBanner: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label("Current season", systemImage: "calendar")
+                .font(.subheadline.weight(.medium))
+                .padding(.bottom, 20)
+            Text("BIOBUZZ")
+                .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                .minimumScaleFactor(0.65)
+                .lineLimit(1)
+            Text("2026–2027")
+                .font(.headline)
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack(alignment: .trailing) {
+                LinearGradient(colors: [Color(red: 0.08, green: 0.08, blue: 0.3),
+                                        .indigo, .cyan],
+                               startPoint: .leading, endPoint: .bottomTrailing)
+                ZStack {
+                    ForEach(0..<4) { index in
+                        Image(systemName: "hexagon")
+                            .font(.system(size: CGFloat(70 + index * 48), weight: .thin))
+                            .rotationEffect(.degrees(Double(index) * 12))
+                    }
+                }
+                .foregroundStyle(.white.opacity(0.35))
+                .frame(width: 110)
+                .accessibilityHidden(true)
+                LinearGradient(colors: [.black.opacity(0.38), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 26))
+    }
+}
 
-struct TeamCard: View {
+private struct TeamBadge: View {
     let team: Team
+    @ScaledMetric var size = 44.0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: "gearshape.2.fill")
-                    .font(.title2)
-                    .foregroundStyle(.blue)
-                    .frame(width: 50, height: 50)
-                    .background(Color.blue.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(team.name)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-
-                    Text("Team \(team.id)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    Text(team.location)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-
-            Divider()
-
-            HStack {
-                Text("Average Score")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Text("\(team.averageScore)")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.blue)
-            }
+        let color: Color = switch team.id {
+        case 67890: .purple
+        case 24680: .teal
+        default: .indigo
         }
-        .padding()
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 20))
+        Image(systemName: String(team.name.prefix(1)).lowercased() + ".circle.fill")
+            .font(.system(size: size))
+            .foregroundStyle(color.gradient)
+            .accessibilityHidden(true)
     }
 }
 
-// MARK: - Team Detail
+private struct TeamRow: View {
+    let team: Team
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            TeamBadge(team: team)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(team.name).font(.headline)
+                Text("#\(String(team.id)) · \(team.location)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 0) {
+                Text("\(team.averageScore)")
+                    .font(.system(.title3, design: .rounded, weight: .bold))
+                Text("Avg").font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Average score \(team.averageScore)")
+        }
+        .padding(.vertical, 8)
+    }
+}
 
 struct TeamDetailView: View {
     let team: Team
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        List {
+            VStack(spacing: 8) {
+                TeamBadge(team: team).scaleEffect(1.5).padding()
+                Text(team.name).font(.title.bold())
+                Text("Team \(String(team.id)) · \(team.location)")
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("TEAM \(team.id)")
-                        .font(.caption)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.blue)
-
-                    Text(team.name)
-                        .font(.largeTitle.bold())
-
-                    Label(team.location, systemImage: "mappin.and.ellipse")
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Performance")
-                        .font(.title2.bold())
-
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Average Score")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Text("\(team.averageScore)")
-                                .font(.largeTitle.bold())
-                        }
-
-                        Spacer()
-
-                        Image(systemName: "chart.bar.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.blue)
-                    }
-                    .padding()
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Robot Profile")
-                        .font(.title2.bold())
-
-                    HStack {
-                        Image(systemName: "gearshape.2.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.blue)
-
-                        VStack(alignment: .leading) {
-                            Text(team.robotName)
-                                .font(.headline)
-
-                            Text("Robot information coming soon")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
+            Section("Performance") {
+                LabeledContent {
+                    Text("\(team.averageScore)")
+                        .font(.system(.title2, design: .rounded, weight: .bold))
+                        .foregroundStyle(.primary)
+                } label: {
+                    Label("Average score", systemImage: "chart.bar.fill")
                 }
             }
-            .padding()
+            Section("Robot Profile") {
+                Label(team.robotName, systemImage: "gearshape.2.fill")
+                    .font(.headline)
+            }
         }
-        .background(Color(.systemGroupedBackground))
         .navigationTitle("Team Profile")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ShareLink(item: "FTC Team #\(team.id) · \(team.name) · \(team.location)\nRobot: \(team.robotName)\nAverage score: \(team.averageScore)")
+        }
     }
 }
-
 // MARK: - Stats Screen
 
 struct StatsView: View {
