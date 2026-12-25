@@ -38,11 +38,6 @@ def check(condition, message):
 
 with tempfile.TemporaryDirectory() as folder:
     directory = Path(folder)
-    binary = directory / "checks"
-    subprocess.run(["xcrun", "swiftc", "FTC Explorer/FTCModels.swift",
-                    "FTC Explorer/CompetitionModels.swift", "FTC Explorer/CompetitionHistory.swift",
-                    "tests/CompetitionChecks.swift",
-                    "-o", binary], check=True)
     fetch(directory, "resource=events", 401, authorized=False)
     team = fetch(directory, "teamNumber=7641")
     check(team["teams"][0]["teamNumber"] == 7641, "team lookup")
@@ -64,4 +59,4 @@ with tempfile.TemporaryDirectory() as folder:
     for invalid in ["resource=scores" + event + "&level=final", "resource=matches&eventCode=BAD%2F",
                     "resource=events&season=invalid", "page=0", "teamNumber=0"]:
         fetch(directory, invalid, 400)
-    subprocess.run([binary, directory], check=True)
+    subprocess.run(["sh", "tests/run_swift_checks.sh", directory], check=True)

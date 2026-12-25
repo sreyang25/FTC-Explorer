@@ -40,6 +40,7 @@ private struct LinkedTeamView: View {
 
 struct TeamDetailView: View {
     let team: Team
+    @State private var eventCode: String?
     @State private var season: Int?
     @State private var state = CompetitionLoad<TeamSeason>()
     private let store = CompetitionStore.shared
@@ -52,27 +53,22 @@ struct TeamDetailView: View {
     var body: some View {
         List {
             overview
-            if let history = state.value {
-                performance(history)
-                competitions(history)
-                matches(history)
-            } else {
-                LoadStatus(state: state, message: "Loading competition history…")
-            }
-            Section("Performance analytics") {
-                DisclosureGroup("Planned statistics") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("OPR, DPR and component OPR")
-                        Text("Autonomous, TeleOp and endgame averages")
-                        Text("Performance trends")
-                        Text("These metrics are not yet available.")
-                            .foregroundStyle(.secondary)
+            if let history = state.value, history.season == (season ?? store.currentSeason ?? history.season) {
+                let visible = history.filtered(eventCode: eventCode)
+                Picker("Event", selection: $eventCode) {
+                    Text("All events").tag(String?.none)
+                    ForEach(history.competitions, id: \.event.code) { entry in
+                        Text(entry.event.title).tag(Optional(entry.event.code))
                     }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
                 }
                 .glassRow()
+                performance(visible)
+                TeamAnalyticsDashboard(history: visible, team: team.id, eventCode: $eventCode)
+                    .id("\(history.season)/\(eventCode ?? "")")
+                competitions(visible)
+                matches(visible)
+            } else {
+                LoadStatus(state: state, message: "Loading competition history…")
             }
             Section("Robot Profile") {
                 Label(team.robotName ?? "Robot name unavailable", systemImage: "gearshape.2.fill")
@@ -85,6 +81,10 @@ struct TeamDetailView: View {
         .toolbar {
             ToolbarItem { SeasonMenu(selection: $season) }
             ToolbarItem { ShareLink(item: shareText) }
+        }
+        .onChange(of: season) { eventCode = nil }
+        .onChange(of: state.value?.competitions.map(\.event.code)) { _, codes in
+            if let eventCode, let codes, !codes.contains(eventCode) { self.eventCode = nil }
         }
         .task(id: "\(season ?? 0)/\(state.retry)") {
             await state.run(key: String(season ?? 0)) { try await store.history(team: team.id, season: season) }
@@ -117,7 +117,7 @@ struct TeamDetailView: View {
         return Section {
             VStack(spacing: 14) {
                 if history.partial {
-                    Label("Partial data · Some event results or rankings couldn’t load.", systemImage: "exclamationmark.triangle")
+                    Label("Partial data · Some competition data couldn’t load.", systemImage: "exclamationmark.triangle")
                         .font(.subheadline)
                     Button("Retry missing data") { state.retry += 1 }.buttonStyle(.glass)
                 }
@@ -129,6 +129,7 @@ struct TeamDetailView: View {
                 }
                 LabeledContent("Events attended", value: String(attended))
                 LabeledContent("Matches played", value: String(record.matches.count))
+                Text(history.summarySupport).font(.caption).foregroundStyle(.secondary)
                 if let average = record.average, let high = record.highest {
                     LabeledContent("Average alliance score", value: average.formatted(.number.precision(.fractionLength(2))))
                     LabeledContent("Highest alliance score", value: String(high))
@@ -139,7 +140,7 @@ struct TeamDetailView: View {
             .monospacedDigit()
             .glassRow()
         } header: {
-            Text("\(String(history.season)) season performance")
+            Text(eventCode == nil ? "\(String(history.season)) season performance" : "Event performance")
         } footer: {
             Text("Includes qualifications and playoffs. Events count toward attendance once FIRST reports a match played.")
         }
@@ -192,13 +193,18 @@ struct TeamDetailView: View {
                         MatchDetailView(event: entry.event, season: history.season, match: game.match)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.event.code).font(.caption.bold()).foregroundStyle(.secondary)
-                            Text(game.match.title).font(.headline)
-                            HStack {
-                                Text("\(game.side.rawValue) alliance").foregroundStyle(game.side.color)
-                                Spacer()
-                                Text("\(game.outcome.rawValue) \(game.points)–\(game.against)")
-                                    .bold().monospacedDigit()
+                            Text(entry.event.title).font(.caption.bold()).foregroundStyle(.secondary)
+                            Text(game.match.analyticsTitle).font(.headline)
+                            Text("\(game.side.rawValue) alliance · \(game.outcome.rawValue)")
+                                .foregroundStyle(game.side.color)
+                            Text("Alliance \(game.points) · Opponent \(game.against)")
+                                .bold().monospacedDigit()
+                            if let rating = entry.ratings?.opr, !game.disqualified, let ratings = entry.ratings {
+                                Text("Event OPR estimate · \(rating.valueLabel)")
+                                Text("\(rating.support(in: ratings)) · \(rating.sampleLabel)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text("Team contribution estimate unavailable").foregroundStyle(.secondary)
                             }
                             if game.disqualified { Text("Disqualified").font(.caption) }
                             Text("Partners · \(game.match.numbers(game.side, excluding: team.id))")

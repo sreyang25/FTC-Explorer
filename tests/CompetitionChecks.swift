@@ -1,10 +1,11 @@
-// Compile alongside FTCModels.swift, CompetitionModels.swift and CompetitionHistory.swift.
+// See tests/run_swift_checks.sh for the standalone unit test build.
 // Pass a directory containing live-<query>.json files from the deployed GET routes.
 import Foundation
 
 @main
 struct CompetitionChecks {
-    static func main() throws {
+    static func main() async throws {
+        try await TeamRatingChecks.run()
         let decoder = JSONDecoder()
         let upcoming = """
         {"season":2026,"eventCode":"ABC","level":"qual","schedule":[
@@ -34,6 +35,7 @@ struct CompetitionChecks {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         var checked = Set<String>()
         var qualifier: [FTCMatch] = []
+        var qualificationSchedule: [FTCMatch]?
         var breakdowns: [FTCScoreDetails] = []
         for file in files where file.lastPathComponent.hasPrefix("live-") && file.pathExtension == "json" {
             let data = try Data(contentsOf: file)
@@ -49,7 +51,11 @@ struct CompetitionChecks {
             case "events":
                 count = try decoder.decode(FTCEventList.self, from: data).events.count
             case "schedule":
-                count = try decoder.decode(FTCEventSchedule.self, from: data).schedule.count
+                let schedule = try decoder.decode(FTCEventSchedule.self, from: data)
+                count = schedule.schedule.count
+                if schedule.season == 2026, schedule.eventCode == "USCANOSJQ", schedule.level == .qualification {
+                    qualificationSchedule = schedule.schedule
+                }
             case "matches":
                 let results = try decoder.decode(FTCMatchResults.self, from: data)
                 count = results.matches.count
@@ -95,6 +101,16 @@ struct CompetitionChecks {
                 }
             }
             print("Team 7641 record, scores and all 32 match breakdowns passed")
+            let ratings = await EventRatings.calculate(team: 7641, season: 2026, eventCode: "USCANOSJQ",
+                                                       matches: qualifier, schedule: qualificationSchedule,
+                                                       breakdown: breakdowns.first { $0.level == .qualification })
+            precondition(ratings.coverage == .complete && ratings.usableMatches == 25)
+            precondition(ratings.opr.teamMatches == 5 && ratings.dpr.allianceScores == 50)
+            precondition(ratings.components.count == 9)
+            for estimate in [ratings.opr, ratings.dpr] + ratings.components.map(\.estimate) {
+                guard case .points = estimate.outcome else { preconditionFailure("Published ratings failed") }
+            }
+            print("Saved BIOBUZZ event ratings and score coverage passed")
         }
         precondition(checked == ["teams", "events", "schedule", "matches", "scores", "rankings"])
     }

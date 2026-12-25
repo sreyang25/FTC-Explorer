@@ -4,7 +4,7 @@ struct ContentView: View {
     var body: some View {
         TabView {
             Tab("Explore", systemImage: "safari") { ExploreView() }
-            Tab("Stats", systemImage: "chart.bar.xaxis") { StatsView() }
+            Tab("Rankings", systemImage: "list.number") { RankingsView() }
             Tab("Events", systemImage: "calendar") { EventsView() }
             Tab("Community", systemImage: "person.2") { CommunityView() }
             Tab("Profile", systemImage: "person.crop.circle") { ProfileView() }
@@ -276,18 +276,102 @@ private struct GlassPlaceholder: ViewModifier {
     }
 }
 
-// MARK: - Stats Screen
+// MARK: - Rankings Screen
 
-struct StatsView: View {
+struct RankingsView: View {
+    @State private var season: Int?
+    @State private var metric = EventRankingMetric.np
+    @State private var error: String?
+    private let store = CompetitionStore.shared
+
     var body: some View {
+        let year = season ?? store.currentSeason
+        let snapshot = year.flatMap { store.worldRatingSnapshot(season: $0) }
         NavigationStack {
-            ContentUnavailableView(
-                "Statistics",
-                systemImage: "chart.bar.xaxis",
-                description: Text("FTC team and competition statistics will appear here.")
-            )
-            .modifier(GlassPlaceholder())
-            .navigationTitle("Stats")
+            List {
+                Section("Worldwide rankings") {
+                    Picker("Season", selection: $season) {
+                        Text("Current season").tag(Int?.none)
+                        let current = store.currentSeason ?? Calendar.current.component(.year, from: .now)
+                        if current > 2019 {
+                            ForEach((2019..<current).reversed(), id: \.self) {
+                                Text("\($0)–\($0 + 1)").tag(Optional($0))
+                            }
+                        }
+                    }.glassRow()
+                    Picker("Rank by", selection: $metric) {
+                        ForEach(EventRankingMetric.allCases) { Text($0.title).tag($0) }
+                    }.glassRow()
+                }
+                if let error {
+                    Text(error).foregroundStyle(.secondary).glassRow()
+                } else if let year, let snapshot {
+                    let rows = snapshot.teams(for: metric.ratingMetric)
+                    Section(metric == .dpr ? "\(year) · lower DPR ranks higher" : "\(year) · \(metric.title)") {
+                        if rows.isEmpty {
+                            Text("No reliable \(metric.title) values are cached for this season yet.").glassRow()
+                        }
+                        ForEach(Array(rows.enumerated()), id: \.element.team) { index, row in
+                            TeamLink(number: row.team, season: year) {
+                                HStack(spacing: 12) {
+                                    Text("#\(index + 1)").font(.headline.monospacedDigit())
+                                        .foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                                    Text("Team \(row.team)").font(.headline)
+                                    Spacer()
+                                    VStack(alignment: .trailing, spacing: 3) {
+                                        Text(row.value.formatted(.number.precision(.fractionLength(1))))
+                                            .font(.headline.monospacedDigit()).foregroundStyle(.indigo)
+                                        Text("\(row.matches) matches").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }.glassRow()
+                            }
+                        }
+                    }
+                    Section {
+                        Text("Ranked by each team’s best reliable event OPR, matching the season ranking rule. This list updates as team stats pages load more events. Teams without a reliable fit are omitted. OPR is an estimate, not an official FIRST ranking.")
+                            .font(.caption).foregroundStyle(.secondary).glassRow()
+                        Text("Cached events: \(snapshot.checkedEvents)")
+                            .font(.caption).foregroundStyle(.secondary).glassRow()
+                    }
+                } else if year != nil {
+                    ContentUnavailableView(
+                        "No cached ratings yet",
+                        systemImage: "chart.bar.xaxis",
+                        description: Text("Open team stats pages to load event OPRs. Rankings will use those existing values and update as more events become available.")
+                    ).modifier(GlassPlaceholder())
+                } else {
+                    ProgressView("Loading season…").glassRow()
+                }
+            }
+            .competitionList()
+            .navigationTitle("Rankings")
+            .task(id: season ?? 0) {
+                error = nil
+                guard season == nil, store.currentSeason == nil else { return }
+                do { _ = try await store.events(season: nil) }
+                catch { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+enum EventRankingMetric: String, CaseIterable, Identifiable {
+    case np, auto, teleop, dpr
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .np: "Total NP OPR"
+        case .auto: "Autonomous OPR"
+        case .teleop: "TeleOp OPR"
+        case .dpr: "Defensive PR"
+        }
+    }
+    var ratingMetric: RatingMetric {
+        switch self {
+        case .np: .opr
+        case .dpr: .dpr
+        case .auto: .component("autoPoints")
+        case .teleop: .component("teleopPoints")
         }
     }
 }

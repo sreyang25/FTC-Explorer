@@ -13,8 +13,8 @@ nonisolated struct FTCAPIService: Sendable {
         return team
     }
 
-    func fetchTeams(page: Int) async throws -> TeamPage {
-        let response = try await request("page", value: page)
+    func fetchTeams(page: Int, season: Int? = nil) async throws -> TeamPage {
+        let response = try await request("page", value: page, season: season)
         guard response.pageCurrent == page else { throw FTCError.invalidResponse }
         return response
     }
