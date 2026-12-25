@@ -39,13 +39,20 @@ final class CompetitionStore {
     private let breakdowns = ResponseCache<FTCScoreDetails>()
     private let teams = ResponseCache<Team>()
     private let histories = ResponseCache<TeamSeason>()
-    private let scoutStats = ResponseCache<ScoutQuickStats>()
-    private var cachedEventRatingSamples: [Int: [String: EventRatingSamples]] = [:]
-    private(set) var ratingCacheRevision = 0
+    private let published = ResponseCache<RankingPage>()
+    private let seasons = ResponseCache<[Int]>()
 
-    func scoutQuickStats(team: Int, season: Int) async throws -> ScoutQuickStats {
-        try await scoutStats.get("\(season)/\(team)", seconds: 600) {
-            try await ScoutQuickStats.fetch(team: team, season: season)
+    func rankingSeasons() async throws -> [Int] {
+        try await seasons.get("published", seconds: 300) { [service] in
+            try await service.fetchRankingSeasons()
+        }
+    }
+
+    func leaderboard(season: Int?, metric: RankingMetric) async throws -> RankingPage {
+        try await published.get("\(season ?? 0)/\(metric.rawValue)", seconds: 120) { [service] in
+            let page = try await service.fetchRankingPage(season: season, metric: metric)
+            await page.saveCopy(requestedSeason: season)
+            return page
         }
     }
 
@@ -98,37 +105,9 @@ final class CompetitionStore {
 
     func history(team: Int, season: Int?) async throws -> TeamSeason {
         let list = try await events(season: season, team: team)
-        let value = try await histories.get("\(list.season)/\(team)", seconds: 60, cacheWhen: { !$0.partial }) {
+        return try await histories.get("\(list.season)/\(team)", seconds: 60, cacheWhen: { !$0.partial }) {
             try await self.loadHistory(team: team, list: list)
         }
-        cacheRatings(from: value)
-        return value
-    }
-
-    func worldRatingSnapshot(season: Int) -> WorldPercentiles? {
-        _ = ratingCacheRevision
-        guard let events = cachedEventRatingSamples[season], !events.isEmpty else { return nil }
-        var accumulator = WorldRatingAccumulator()
-        for samples in events.values { accumulator.include(samples) }
-        return accumulator.finishByBestEvent(season: season, checkedEvents: events.count)
-    }
-
-    private func cacheRatings(from history: TeamSeason) {
-        var seasonSamples = cachedEventRatingSamples[history.season] ?? [:]
-        var changed = false
-        for event in history.competitions {
-            guard let ratings = event.ratings else { continue }
-            var samples: EventRatingSamples = [
-                .opr: ratings.allianceOPRs,
-                .dpr: ratings.allianceDPRs
-            ]
-            for (key, values) in ratings.componentOPRs { samples[.component(key)] = values }
-            seasonSamples[event.event.code.uppercased()] = samples
-            changed = true
-        }
-        guard changed else { return }
-        cachedEventRatingSamples[history.season] = seasonSamples
-        ratingCacheRevision += 1
     }
 
     private func loadHistory(team: Int, list: FTCEventList) async throws -> TeamSeason {

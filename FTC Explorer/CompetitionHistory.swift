@@ -147,15 +147,6 @@ struct TeamSeason: Sendable {
 }
 
 extension TeamSeason {
-    var worldComparisonSeason: Int? {
-        let hasRatings = competitions.contains { event in
-            guard let ratings = event.ratings else { return false }
-            return ratings.allianceOPRs.values.contains { $0.points != nil }
-                || ratings.dpr.points != nil || ratings.components.contains { $0.estimate.points != nil }
-        }
-        return hasRatings ? season : nil
-    }
-
     func filtered(eventCode: String?) -> Self {
         guard let eventCode else { return self }
         return Self(season: season, competitions: competitions.filter { $0.event.code == eventCode })

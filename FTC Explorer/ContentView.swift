@@ -279,99 +279,112 @@ private struct GlassPlaceholder: ViewModifier {
 // MARK: - Rankings Screen
 
 struct RankingsView: View {
+    @Environment(\.scenePhase) private var phase
     @State private var season: Int?
-    @State private var metric = EventRankingMetric.np
-    @State private var error: String?
+    @State private var seasons: [Int] = []
+    @State private var metric = RankingMetric.np
+    @State private var page: RankingPage?
+    @State private var requestedSeason: Int?
+    @State private var failure: LeaderboardError?
+    @State private var retry = 0
     private let store = CompetitionStore.shared
 
+    private var displayedPage: RankingPage? {
+        requestedSeason == season && page?.metric == metric ? page : nil
+    }
+
     var body: some View {
-        let year = season ?? store.currentSeason
-        let snapshot = year.flatMap { store.worldRatingSnapshot(season: $0) }
         NavigationStack {
             List {
                 Section("Worldwide rankings") {
                     Picker("Season", selection: $season) {
-                        Text("Current season").tag(Int?.none)
-                        let current = store.currentSeason ?? Calendar.current.component(.year, from: .now)
-                        if current > 2019 {
-                            ForEach((2019..<current).reversed(), id: \.self) {
-                                Text("\($0)–\($0 + 1)").tag(Optional($0))
-                            }
+                        Text("Latest season").tag(Int?.none)
+                        ForEach(seasons.dropFirst(), id: \.self) { year in
+                            Text("\(String(year))–\(String(year + 1))").tag(Optional(year))
                         }
                     }.glassRow()
                     Picker("Rank by", selection: $metric) {
-                        ForEach(EventRankingMetric.allCases) { Text($0.title).tag($0) }
+                        ForEach(RankingMetric.allCases) { Text($0.title).tag($0) }
                     }.glassRow()
                 }
-                if let error {
-                    Text(error).foregroundStyle(.secondary).glassRow()
-                } else if let year, let snapshot {
-                    let rows = snapshot.teams(for: metric.ratingMetric)
-                    Section(metric == .dpr ? "\(year) · lower DPR ranks higher" : "\(year) · \(metric.title)") {
-                        if rows.isEmpty {
-                            Text("No reliable \(metric.title) values are cached for this season yet.").glassRow()
+                if let failure {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(failure.localizedDescription)
+                        if displayedPage != nil {
+                            Text("Showing the last downloaded list.").font(.caption).foregroundStyle(.secondary)
                         }
-                        ForEach(Array(rows.enumerated()), id: \.element.team) { index, row in
-                            TeamLink(number: row.team, season: year) {
-                                HStack(spacing: 12) {
-                                    Text("#\(index + 1)").font(.headline.monospacedDigit())
-                                        .foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
-                                    Text("Team \(row.team)").font(.headline)
-                                    Spacer()
-                                    VStack(alignment: .trailing, spacing: 3) {
-                                        Text(row.value.formatted(.number.precision(.fractionLength(1))))
-                                            .font(.headline.monospacedDigit()).foregroundStyle(.indigo)
-                                        Text("\(row.matches) matches").font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                }.glassRow()
-                            }
-                        }
-                    }
-                    Section {
-                        Text("Ranked by each team’s best reliable event OPR, matching the season ranking rule. This list updates as team stats pages load more events. Teams without a reliable fit are omitted. OPR is an estimate, not an official FIRST ranking.")
-                            .font(.caption).foregroundStyle(.secondary).glassRow()
-                        Text("Cached events: \(snapshot.checkedEvents)")
-                            .font(.caption).foregroundStyle(.secondary).glassRow()
-                    }
-                } else if year != nil {
-                    ContentUnavailableView(
-                        "No cached ratings yet",
-                        systemImage: "chart.bar.xaxis",
-                        description: Text("Open team stats pages to load event OPRs. Rankings will use those existing values and update as more events become available.")
-                    ).modifier(GlassPlaceholder())
-                } else {
-                    ProgressView("Loading season…").glassRow()
+                        Button("Try again") { retry += 1 }.buttonStyle(.glass)
+                    }.glassRow()
+                }
+                if let page = displayedPage {
+                    leaderboard(page)
+                } else if failure == nil {
+                    ProgressView("Loading rankings…").glassRow()
                 }
             }
             .competitionList()
             .navigationTitle("Rankings")
-            .task(id: season ?? 0) {
-                error = nil
-                guard season == nil, store.currentSeason == nil else { return }
-                do { _ = try await store.events(season: nil) }
-                catch { self.error = error.localizedDescription }
+            .task(id: "\(season ?? 0)/\(metric.rawValue)/\(retry)/\(phase == .active)") {
+                guard phase == .active else { return }
+                let requested = season
+                let selected = metric
+                failure = nil
+                if displayedPage == nil {
+                    let copy = await RankingPage.saved(season: requested, metric: selected)
+                    guard !Task.isCancelled else { return }
+                    requestedSeason = requested
+                    page = copy
+                }
+                while !Task.isCancelled {
+                    async let listing = try? store.rankingSeasons()
+                    do {
+                        let result = try await store.leaderboard(season: requested, metric: selected)
+                        guard !Task.isCancelled else { return }
+                        page = result
+                        failure = nil
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        failure = .classify(error)
+                    }
+                    if let years = await listing, !Task.isCancelled { seasons = years }
+                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                }
             }
         }
     }
-}
 
-enum EventRankingMetric: String, CaseIterable, Identifiable {
-    case np, auto, teleop, dpr
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .np: "Total NP OPR"
-        case .auto: "Autonomous OPR"
-        case .teleop: "TeleOp OPR"
-        case .dpr: "Defensive PR"
-        }
-    }
-    var ratingMetric: RatingMetric {
-        switch self {
-        case .np: .opr
-        case .dpr: .dpr
-        case .auto: .component("autoPoints")
-        case .teleop: .component("teleopPoints")
+    @ViewBuilder private func leaderboard(_ page: RankingPage) -> some View {
+        Section {
+            if page.rows.isEmpty {
+                Text("No \(page.metric.title) results published for this season.").glassRow()
+            }
+            ForEach(page.rows) { row in
+                TeamLink(number: row.team, season: page.season) {
+                    HStack(spacing: 12) {
+                        Text("#\(String(row.rank))").font(.headline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Team \(String(row.team))").font(.headline)
+                            Text(row.event).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(row.value.formatted(.number.precision(.fractionLength(2))))
+                                .font(.headline.monospacedDigit()).foregroundStyle(.indigo)
+                            Text("\(row.matches) matches · \(row.observations) scores")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }.glassRow(interactive: true)
+            }
+        } header: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(String(page.season)) · \(page.rows.count) teams · \(page.events) events")
+                Text(page.metric == .dpr ? "Lowest event DPR first" : "Highest event \(page.metric.title) first")
+                Text("Updated \(page.updated.formatted(date: .abbreviated, time: .shortened))")
+            }
+        } footer: {
+            Text("Estimates from FIRST qualification results. Each team appears once with its best event for this metric. NP excludes penalty points. DPR estimates opposing alliance scoring.")
         }
     }
 }

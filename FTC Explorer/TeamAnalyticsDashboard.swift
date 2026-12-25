@@ -42,7 +42,7 @@ struct TeamAnalyticsDashboard: View {
             Text(estimate.valueLabel).font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
                 .foregroundStyle(.indigo)
             if title.contains("Offensive") {
-                ScoutPercentileLabel(team: team, season: history.season)
+                WorldPercentileLabel(team: team, season: history.season)
             }
             Text(explanation).font(.subheadline)
             EstimateSupport(estimate: estimate, ratings: ratings)

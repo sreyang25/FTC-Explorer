@@ -1,0 +1,40 @@
+name: Publish FTC rankings
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rankings.yml', 'rankings/*.swift']
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      season:
+        description: 'Season start year (blank uses FIRST current season)'
+        required: false
+        type: string
+      rebuild:
+        description: 'Recheck every eligible event'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: publish-ftc-rankings
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh rankings/build.sh "$RUNNER_TEMP/ftc-publisher"
+      - name: Update FIRST event results and publish the leaderboard
+        env:
+          RANKINGS_PUBLISHER_TOKEN: ${{ secrets.RANKINGS_PUBLISHER_TOKEN }}
+          RANKING_SEASON: ${{ inputs.season }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: '"$RUNNER_TEMP/ftc-publisher"'

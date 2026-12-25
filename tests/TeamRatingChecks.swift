@@ -14,7 +14,12 @@ enum TeamRatingChecks {
         let payload = try breakdown(season: 2026)
         try await WorldPercentileChecks.run()
         let all = await EventRatings.worldwideSamples(season: 2026, eventCode: "TEST", matches: matches, breakdown: payload)
+        precondition(all[.np] == nil) // Missing fouls cannot be assumed to be zero.
+        let awarded = try pairings.indices.map { try match($0, penalties: true) }
+        let adjusted = await EventRatings.worldwideSamples(season: 2026, eventCode: "TEST",
+                                                            matches: awarded, breakdown: nil)
         for team in 1...4 {
+            assertPoints(adjusted[.np]![team]!, Double(offense[team]), teamMatches: 6, allianceScores: 12)
             let profile = await calculate(matches, team: team, breakdown: payload)
             for (metric, estimate) in [(RatingMetric.opr, profile.opr), (.dpr, profile.dpr)] +
                 profile.components.map({ (.component($0.key), $0.estimate) }) {
@@ -159,7 +164,7 @@ enum TeamRatingChecks {
 
     private static func match(_ index: Int, number: Int? = nil, red: Any? = nil,
                               lineup: [Int]? = nil, flag: String? = nil, value: Bool = false,
-                              station: String? = nil, level: String = "QUALIFICATION") throws -> FTCMatch {
+                              station: String? = nil, level: String = "QUALIFICATION", penalties: Bool = false) throws -> FTCMatch {
         let players = lineup ?? pairings[index]
         let teams = players.enumerated().map { offset, team in
             var player: [String: Any] = ["station": offset == 0 ? station ?? stations[offset] : stations[offset],
@@ -169,8 +174,9 @@ enum TeamRatingChecks {
         }
         return try decode([
             "tournamentLevel": level, "series": 0, "matchNumber": number ?? index + 1,
-            "scoreRedFinal": red ?? players.prefix(2).reduce(0) { $0 + offense[$1] },
-            "scoreBlueFinal": players.suffix(2).reduce(0) { $0 + offense[$1] }, "teams": teams
+            "scoreRedFoul": penalties ? 5 as Any : NSNull(), "scoreBlueFoul": penalties ? 20 as Any : NSNull(),
+            "scoreRedFinal": red ?? players.prefix(2).reduce(penalties ? 20 : 0) { $0 + offense[$1] },
+            "scoreBlueFinal": players.suffix(2).reduce(penalties ? 5 : 0) { $0 + offense[$1] }, "teams": teams
         ])
     }
 

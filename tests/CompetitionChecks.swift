@@ -34,6 +34,8 @@ struct CompetitionChecks {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1])
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         var checked = Set<String>()
+        var publishedEvents: [String: FTCMatchResults] = [:]
+        var scoreFeeds: [String: FTCScoreDetails] = [:]
         var qualifier: [FTCMatch] = []
         var qualificationSchedule: [FTCMatch]?
         var breakdowns: [FTCScoreDetails] = []
@@ -59,12 +61,18 @@ struct CompetitionChecks {
             case "matches":
                 let results = try decoder.decode(FTCMatchResults.self, from: data)
                 count = results.matches.count
+                if results.level == nil && count > 0 {
+                    publishedEvents["\(results.season)/\(results.eventCode)"] = results
+                }
                 if results.season == 2026 && results.eventCode == "USCANOSJQ" && results.level == nil {
                     qualifier = results.matches
                 }
             case "scores":
                 let scores = try decoder.decode(FTCScoreDetails.self, from: data)
                 count = scores.matchScores.count
+                if scores.level == .qualification {
+                    scoreFeeds["\(scores.season)/\(scores.eventCode)"] = scores
+                }
                 if scores.season == 2026 && scores.eventCode == "USCANOSJQ" { breakdowns.append(scores) }
                 let encoded = try JSONEncoder().encode(scores)
                 let source = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -86,6 +94,24 @@ struct CompetitionChecks {
             if let available = header.available { precondition(available == (count > 0)) }
             checked.insert(header.resource ?? "teams")
             print(file.lastPathComponent, count)
+        }
+        for (key, event) in publishedEvents where ["2025/USCANOSJQ4", "2026/USCANOSJQ"].contains(key) {
+            guard let scores = scoreFeeds[key], EventRatings.supportsComponents(season: event.season) else { continue }
+            let samples = await EventRatings.worldwideSamples(season: event.season, eventCode: event.eventCode,
+                                                             matches: event.matches, breakdown: scores)
+            let result = EventResult(season: event.season, code: event.eventCode, checked: .now, samples: samples)
+            let saved = try decoder.decode(EventResult.self, from: JSONEncoder().encode(result))
+            let lists = EventResult.publish([saved], season: event.season, at: .now)
+            precondition(lists.allSatisfy { $0.valid(for: event.season, metric: $0.metric) && !$0.rows.isEmpty })
+            for row in lists.first(where: { $0.metric == .np })!.rows {
+                // Only in these two games do the two phases account for the full non-penalty total.
+                let auto = samples[.component("autoPoints")]![row.team]!
+                let teleop = samples[.component("teleopPoints")]![row.team]!
+                if row.observations == auto.allianceScores && row.observations == teleop.allianceScores {
+                    precondition(abs(row.value - auto.points! - teleop.points!) < 1e-7)
+                }
+            }
+            print("Saved FIRST event \(key) passed all four publication checks")
         }
         if !qualifier.isEmpty {
             let record = TeamRecord(matches: qualifier.compactMap { TeamAppearance($0, team: 7641) })

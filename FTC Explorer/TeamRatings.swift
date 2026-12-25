@@ -33,8 +33,6 @@ nonisolated struct EventRatings: Sendable {
 
     let opr: RatingEstimate
     let allianceOPRs: [Int: RatingEstimate]
-    let allianceDPRs: [Int: RatingEstimate]
-    let componentOPRs: [String: [Int: RatingEstimate]]
     let dpr: RatingEstimate
     let components: [ComponentRating]
     let breakdownStatus: BreakdownStatus
@@ -86,6 +84,7 @@ nonisolated struct EventRatings: Sendable {
         var lineups: [[Int]] = []
         var ownScores: [Double?] = []
         var opponentScores: [Double?] = []
+        var nonPenalty: [Double?] = []
         var details: [[String: FTCScoreValue]?] = []
         for game in played {
             let candidates = scores[game.number]?.filter {
@@ -98,6 +97,7 @@ nonisolated struct EventRatings: Sendable {
                 let alliance = game.alliance(side)
                 lineups.append(alliance.teams)
                 ownScores.append(alliance.score)
+                if team == nil { nonPenalty.append(game.nonPenalty(side)) }
                 opponentScores.append(game.alliance(side.opponent).score)
                 if let rows = bySide[side], rows.count == 1, rows[0].agreesWith(score: alliance.score) {
                     details.append(rows[0])
@@ -115,18 +115,19 @@ nonisolated struct EventRatings: Sendable {
         }
         let availableFields = breakdownStatus == .available ? fields : []
         // Each reported subtotal and scoring category gets its own target column.
-        let points = [ownScores, opponentScores] + availableFields.map { field in
+        var points = [ownScores, opponentScores] + availableFields.map { field in
             details.map { $0?[field.key]?.scoringPoints }
         }
-        let keys: [RatingMetric] = [.opr, .dpr] + availableFields.map { .component($0.key) }
+        var keys: [RatingMetric] = [.opr, .dpr] + availableFields.map { .component($0.key) }
+        // The publisher needs a separate target. Profile OPR still uses final points.
+        if team == nil {
+            points.append(nonPenalty)
+            keys.append(.np)
+        }
         let (estimates, samples) = fit(team: team, lineups: lineups, points: points, keys: keys)
 
         let profile = Self(
             opr: estimates[0], allianceOPRs: samples[.opr] ?? [:],
-            allianceDPRs: samples[.dpr] ?? [:],
-            componentOPRs: Dictionary(uniqueKeysWithValues: availableFields.map {
-                ($0.key, samples[.component($0.key)] ?? [:])
-            }),
             dpr: estimates[1],
             components: zip(availableFields, estimates.dropFirst(2)).map { field, estimate in
                 ComponentRating(key: field.key, label: field.label, estimate: estimate)
@@ -189,6 +190,7 @@ nonisolated struct EventRatings: Sendable {
             }
             for (target, metric) in metrics.enumerated() {
                 estimates[metric] = estimate(teamIndex, appearances: teamMatches, target: target)
+                guard team == nil || keys[metric] == .opr else { continue }
                 var byTeam: [Int: RatingEstimate] = [:]
                 for (index, number) in teams.enumerated() {
                     byTeam[number] = estimate(index, appearances: counts[number, default: 0], target: target)
@@ -229,6 +231,17 @@ nonisolated private struct PlayedQualification {
     let red: (score: Double, teams: [Int])
     let blue: (score: Double, teams: [Int])
 
+    private let redFoul: Int?
+    private let blueFoul: Int?
+
+    func nonPenalty(_ side: Alliance) -> Double? {
+        // FIRST records fouls committed by each side. The other side receives the points.
+        let final = alliance(side).score
+        guard let awarded = side == .red ? blueFoul : redFoul,
+              awarded >= 0, Double(awarded) <= final else { return nil }
+        return final - Double(awarded)
+    }
+
     func alliance(_ side: Alliance) -> (score: Double, teams: [Int]) {
         side == .red ? red : blue
     }
@@ -249,6 +262,8 @@ nonisolated private struct PlayedQualification {
               let red1 = players["red1"], let red2 = players["red2"],
               let blue1 = players["blue1"], let blue2 = players["blue2"] else { return nil }
         self.number = number
+        redFoul = match.scoreRedFoul
+        blueFoul = match.scoreBlueFoul
         series = match.series ?? 0
         self.red = (Double(red), [red1, red2])
         self.blue = (Double(blue), [blue1, blue2])

@@ -2,8 +2,8 @@ import Foundation
 import Supabase
 
 let supabase = SupabaseClient(
-    supabaseURL: URL(string: "https://xzjzznruydquoconvhfu.supabase.co")!,
-    supabaseKey: "sb_publishable_4RjbzHUEXGKqqHguPMeFVQ_nSB3WSbz"
+    supabaseURL: ProjectEndpoint.url,
+    supabaseKey: ProjectEndpoint.publishableKey
 )
 
 func testSupabaseConnection() async {

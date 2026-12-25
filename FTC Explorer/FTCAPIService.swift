@@ -4,6 +4,25 @@ import Supabase
 nonisolated struct FTCAPIService: Sendable {
     let client: SupabaseClient
 
+    func fetchRankingPage(season: Int?, metric: RankingMetric) async throws -> RankingPage {
+        let query = client.from("world_rankings").select().eq("metric", value: metric.rawValue)
+        if let season { _ = query.eq("season", value: season) }
+        do {
+            let pages: [RankingPage] = try await query.order("season", ascending: false)
+                .limit(1).execute().value
+            return try RankingPage.publishedPage(pages, season: season, metric: metric)
+        } catch let error as PostgrestError {
+            throw LeaderboardError.database(code: error.code)
+        }
+    }
+
+    func fetchRankingSeasons() async throws -> [Int] {
+        struct Published: Decodable { let season: Int }
+        let seasons: [Published] = try await client.from("world_rankings").select("season")
+            .eq("metric", value: "np").order("season", ascending: false).execute().value
+        return seasons.map(\.season)
+    }
+
     func fetchTeam(number: Int, season: Int? = nil) async throws -> Team {
         guard number > 0 else { throw FTCError.invalidNumber }
         let response = try await request("teamNumber", value: number, season: season)

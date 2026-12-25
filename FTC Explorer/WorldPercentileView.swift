@@ -1,60 +1,54 @@
 import Foundation
 import SwiftUI
 
-nonisolated struct ScoutQuickStats: Decodable, Sendable {
-    struct Rating: Decodable, Sendable {
-        let value: Double
-        let rank: Int
+// A disposable copy of a published list for immediate display during refresh.
+// Never merge it with event estimates from profiles.
+nonisolated extension RankingPage {
+    private static func file(_ season: Int?, _ metric: RankingMetric) -> URL {
+        URL.cachesDirectory.appending(path: "world-v1-\(season ?? 0)-\(metric.rawValue).json")
     }
 
-    var np: Rating?
-    var tot: Rating?
-    var auto: Rating?
-    var dc: Rating?
-    var eg: Rating?
-    let count: Int
+    @concurrent func saveCopy(requestedSeason: Int?) async {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        try? data.write(to: Self.file(season, metric), options: .atomic)
+        if requestedSeason == nil {
+            try? data.write(to: Self.file(nil, metric), options: .atomic)
+        }
+    }
 
-    static func fetch(team: Int, season: Int) async throws -> Self {
-        let url = URL(string: "https://api.ftcscout.org/rest/v1/teams/\(team)/quick-stats?season=\(season)")!
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
-        if status == 404 { return Self(np: nil, tot: nil, auto: nil, dc: nil, eg: nil, count: 0) }
-        guard status == 200 else { throw URLError(.badServerResponse) }
-        return try JSONDecoder().decode(Self.self, from: data)
+    @concurrent static func saved(season: Int?, metric: RankingMetric) async -> Self? {
+        guard let data = try? Data(contentsOf: file(season, metric)),
+              let page = try? JSONDecoder().decode(Self.self, from: data),
+              page.valid(for: season, metric: metric) else { return nil }
+        return page
     }
 }
 
-struct ScoutPercentileLabel: View {
+struct WorldPercentileLabel: View {
     let team: Int
     let season: Int
-    var isDPR = false
-    @State private var state = CompetitionLoad<ScoutQuickStats>()
+    @State private var percentile: Double?
+    @State private var loading = true
 
     var body: some View {
         Group {
-            if isDPR {
-                Text("World percentile unavailable")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if let stats = state.value {
-                let rating = stats.np ?? stats.tot
-                if let rating, (state.value?.count ?? 0) >= rating.rank, (state.value?.count ?? 0) > 0 {
-                    let count = state.value?.count ?? 0
-                    let percentile = 100 * Double(count - rating.rank + 1) / Double(count)
-                    Text("World percentile \(percentile.formatted(.number.precision(.fractionLength(1))))%")
-                        .font(.subheadline.weight(.semibold)).monospacedDigit()
-                } else {
-                    Text("World percentile unavailable")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else if state.error != nil {
-                Text("World percentile unavailable").font(.caption).foregroundStyle(.secondary)
-            } else {
+            if let percentile {
+                Text("World percentile \(percentile.formatted(.number.precision(.fractionLength(1))))% · Best NP OPR")
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+            } else if loading {
                 ProgressView("Loading world percentile…").font(.caption)
+            } else {
+                Text("World percentile unavailable").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: state.retry) {
-            guard !isDPR, state.value == nil, state.error == nil else { return }
-            await state.run { try await CompetitionStore.shared.scoutQuickStats(team: team, season: season) }
+        .task(id: "\(season)/\(team)") {
+            loading = true
+            percentile = nil
+            var page = try? await CompetitionStore.shared.leaderboard(season: season, metric: .np)
+            if page == nil { page = await RankingPage.saved(season: season, metric: .np) }
+            guard !Task.isCancelled else { return }
+            percentile = page?.rows.first { $0.team == team }?.percentile
+            loading = false
         }
     }
 }
