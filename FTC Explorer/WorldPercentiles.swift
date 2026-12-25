@@ -60,12 +60,17 @@ nonisolated struct RankingPage: Codable, Sendable {
     struct Row: Codable, Identifiable, Sendable {
         let rank: Int
         let team: Int
+        let name: String?
         let value: Double
         let matches: Int
         let observations: Int
         let event: String
         let percentile: Double?
         var id: Int { team }
+        var displayName: String {
+            let candidate = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return candidate.isEmpty ? "Team \(team)" : candidate
+        }
     }
 
     let season: Int

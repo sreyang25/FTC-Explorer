@@ -360,21 +360,9 @@ struct RankingsView: View {
             }
             ForEach(page.rows) { row in
                 TeamLink(number: row.team, season: page.season) {
-                    HStack(spacing: 12) {
-                        Text("#\(String(row.rank))").font(.headline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Team \(String(row.team))").font(.headline)
-                            Text(row.event).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text(row.value.formatted(.number.precision(.fractionLength(2))))
-                                .font(.headline.monospacedDigit()).foregroundStyle(.indigo)
-                            Text("\(row.matches) matches · \(row.observations) scores")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
+                    RankingTeamRow(rank: row.rank, number: row.team, season: page.season,
+                                   fallbackName: row.displayName, event: row.event, value: row.value,
+                                   matches: row.matches, observations: row.observations)
                 }.glassRow(interactive: true)
             }
         } header: {
@@ -385,6 +373,40 @@ struct RankingsView: View {
             }
         } footer: {
             Text("Estimates from FIRST qualification results. Each team appears once with its best event for this metric. NP excludes penalty points. DPR estimates opposing alliance scoring.")
+        }
+    }
+}
+
+private struct RankingTeamRow: View {
+    let rank: Int
+    let number: Int
+    let season: Int
+    let fallbackName: String
+    let event: String
+    let value: Double
+    let matches: Int
+    let observations: Int
+    @State private var teamName: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("#\(rank)").font(.headline.monospacedDigit()).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(teamName ?? fallbackName).font(.headline)
+                Text("Team \(number) · \(event)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(value.formatted(.number.precision(.fractionLength(2))))
+                    .font(.headline.monospacedDigit()).foregroundStyle(.indigo)
+                Text("\(matches) matches · \(observations) scores")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: "\(season)/\(number)") {
+            if let team = try? await CompetitionStore.shared.team(number, season: season) {
+                teamName = team.name
+            }
         }
     }
 }
