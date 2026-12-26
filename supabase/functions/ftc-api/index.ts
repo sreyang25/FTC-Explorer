@@ -34,6 +34,11 @@ Deno.serve(async (req: Request) => {
     matches: ["eventCode", "level"],
     scores: ["eventCode", "level"],
     rankings: ["eventCode"],
+    advancement: ["eventCode"],
+    advancementPoints: ["eventCode"],
+    advancementSource: ["eventCode"],
+    allianceSelection: ["eventCode"],
+    eventTeams: ["eventCode", "page"],
   };
   const invalid = (error: string) => jsonResponse({ error }, 400);
   if (!Object.hasOwn(allowed, resource)) return invalid("Invalid resource");
@@ -103,6 +108,11 @@ Deno.serve(async (req: Request) => {
     const tournament = resource === "schedule" ? level ?? "qual" : level;
     let path = resource;
     switch (resource) {
+      case "eventTeams": path = "teams"; break;
+      case "advancement": path = `advancement/${code}`; break;
+      case "advancementPoints": path = `advancement/${code}/points`; break;
+      case "advancementSource": path = `advancement/${code}/source`; break;
+      case "allianceSelection": path = `alliances/${code}/selection`; break;
       case "schedule": path = `schedule/${code}/${tournament}/hybrid`; break;
       case "scores": path = `scores/${code}/${tournament}`; break;
       case "matches":
@@ -111,6 +121,11 @@ Deno.serve(async (req: Request) => {
     const url = new URL(`${root}/${season}/${path}`);
     if (team !== null) url.searchParams.set("teamNumber", team);
     else if (resource === "teams") url.searchParams.set("page", page);
+    if (resource === "eventTeams") {
+      url.searchParams.set("eventCode", code!);
+      url.searchParams.set("page", page);
+    }
+    if (resource === "advancement") url.searchParams.set("excludeSkipped", "true");
     if (resource === "matches" && level) url.searchParams.set("tournamentLevel", level);
 
     const response = await get(url);
@@ -126,6 +141,18 @@ Deno.serve(async (req: Request) => {
       const status = response.status;
       const mapped = [400, 404, 429].includes(status) ? status : 502;
       return jsonResponse({ error: "FIRST competition request failed", status }, mapped);
+    }
+
+    if (["advancement", "advancementPoints", "advancementSource", "allianceSelection", "eventTeams"].includes(resource)) {
+      const body = await response.text();
+      const data = body.trim() ? JSON.parse(body) : null;
+      if (data !== null) {
+        const expectsArray = ["advancementPoints", "advancementSource"].includes(resource);
+        if (typeof data !== "object" || Array.isArray(data) !== expectsArray) {
+          return jsonResponse({ error: "Unexpected FIRST response" }, 502);
+        }
+      }
+      return jsonResponse({ season, eventCode: code, data });
     }
 
     // Keep season-specific fields intact and distinguish unpublished data from a zero score.

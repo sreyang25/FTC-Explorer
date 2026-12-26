@@ -54,6 +54,7 @@ nonisolated struct FTCAPIService: Sendable {
                 options: .init(method: .get, query: query)
             )
             guard response.success else { throw FTCError.unavailable }
+            guard season == nil || response.season == season else { throw FTCError.invalidResponse }
             return response
         } catch FunctionsError.httpError(let code, let data) {
             switch code {

@@ -25,9 +25,20 @@ nonisolated extension FTCAPIService {
         try await competition("rankings", season: season, eventCode: eventCode)
     }
 
+    func selectionFeed<Value: Decodable & Sendable>(
+        _ resource: String, event: String, season: Int, page: Int? = nil
+    ) async throws -> Value? {
+        let feed: FTCSelectionEnvelope<Value> = try await competition(resource, season: season,
+            eventCode: event, page: page)
+        guard feed.season == season, feed.eventCode.uppercased() == event.uppercased() else {
+            throw FTCCompetitionError.invalidResponse
+        }
+        return feed.data
+    }
+
     private func competition<Result: Decodable & Sendable>(
         _ resource: String, season: Int?, teamNumber: Int? = nil,
-        eventCode: String? = nil, level: TournamentLevel? = nil
+        eventCode: String? = nil, level: TournamentLevel? = nil, page: Int? = nil
     ) async throws -> Result {
         var query = [URLQueryItem(name: "resource", value: resource)]
         if let season {
@@ -46,6 +57,7 @@ nonisolated extension FTCAPIService {
         if let level {
             query.append(URLQueryItem(name: "level", value: level.rawValue))
         }
+        if let page { query.append(.init(name: "page", value: String(page))) }
         do {
             try Task.checkCancellation()
             return try await client.functions.invoke("ftc-api", options: .init(method: .get, query: query))
@@ -62,20 +74,6 @@ nonisolated extension FTCAPIService {
             throw FTCCompetitionError.invalidResponse
         } catch FunctionsError.relayError {
             throw FTCCompetitionError.unavailable
-        }
-    }
-}
-
-nonisolated enum FTCCompetitionError: LocalizedError {
-    case invalidRequest, accessDenied, notFound, unavailable, invalidResponse
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidRequest: "Check the season, event code and tournament level."
-        case .accessDenied: "Access to FTC competition data was denied."
-        case .notFound: "No competition data was found for this event and season."
-        case .unavailable: "Competition data is temporarily unavailable. Please try again later."
-        case .invalidResponse: "Couldn’t read the competition data."
         }
     }
 }

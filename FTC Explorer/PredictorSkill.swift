@@ -1,46 +1,66 @@
 import Foundation
 
-nonisolated struct SkillForecast: Sendable {
+nonisolated struct SkillForecast: Equatable, Sendable {
   let mean, deviation, margin: Double
   static func cdf(_ x: Double) -> Double { erfc(-x / sqrt(2)) / 2 }
   static func density(_ x: Double) -> Double { exp(-x * x / 2) / sqrt(2 * .pi) }
-  var probabilities: [Double] {
-    let blue = Self.cdf((-margin - mean) / deviation)
-    let red = Self.cdf((mean - margin) / deviation)
-    return [blue, max(0, 1 - red - blue), red]
+  var outcomes: OutcomeProbabilities {
+    let lower = (-margin - mean) / deviation
+    let upper = (margin - mean) / deviation
+    let blue = Self.cdf(lower)
+    let red = Self.cdf(-upper)
+    let draw = lower > 0 ? Self.cdf(-lower) - Self.cdf(-upper) : Self.cdf(upper) - blue
+    return .init(blue: blue, draw: draw, red: red)
   }
-  var percentages: [Int] {
-    let raw = probabilities.map { $0 * 100 }
-    var whole = raw.map(Int.init)
-    for i in raw.indices.sorted(by: { raw[$0] - Double(whole[$0]) > raw[$1] - Double(whole[$1]) })
-      .prefix(max(0, 100 - whole.reduce(0, +)))
-    { whole[i] += 1 }
-    return whole
-  }
+  var probabilities: [Double] { outcomes.values }
+  var percentages: [Int] { outcomes.percentages }
 
-  // Conditional standard-normal moments inside the observed outcome interval.
+  // Conditional standard-normal mean and reduction in variance.
   func correction(_ result: Int) -> (Double, Double) {
     if result != 0 {
-      let t = (Double(result) * mean - margin) / deviation
-      let v = t < -10 ? -t - 1 / t + 2 / (t * t * t) : Self.density(t) / Self.cdf(t)
-      return (Double(result) * v, min(0.999999, v * (v + t)))
+      let boundary = (margin - Double(result) * mean) / deviation
+      if boundary > 7 {
+        let (mean, reduction) = Self.tailMoments(from: boundary, to: .infinity)
+        return (Double(result) * mean, reduction)
+      }
+      let v = Self.density(boundary) / Self.cdf(-boundary)
+      return (Double(result) * v, min(1, max(0, v * (v - boundary))))
     }
-    let a = (-margin - mean) / deviation
-    let b = (margin - mean) / deviation
-    let mass = probabilities[1]
-    if mass < 1e-8 {
-      // Integrate in log space when subtracting tail CDFs loses precision.
-      let samples = (0..<32).map { a + (Double($0) + 0.5) * (b - a) / 32 }
-      let logs = samples.map { -$0 * $0 / 2 }
-      let peak = logs.max()!
-      let weights = logs.map { exp($0 - peak) }
-      let sum = weights.reduce(0, +)
-      let mean = zip(samples, weights).reduce(0) { $0 + $1.0 * $1.1 } / sum
-      let variance = zip(samples, weights).reduce(0) { $0 + pow($1.0 - mean, 2) * $1.1 } / sum
-      return (mean, min(1, max(0, 1 - variance)))
+
+    let lower = (-margin - mean) / deviation
+    let upper = (margin - mean) / deviation
+    if lower > 5 { return Self.tailMoments(from: lower, to: upper) }
+    if upper < -5 {
+      let (mean, reduction) = Self.tailMoments(from: -upper, to: -lower)
+      return (-mean, reduction)
     }
-    let v = (Self.density(a) - Self.density(b)) / mass
-    return (v, min(0.999999, max(0, v * v + (b * Self.density(b) - a * Self.density(a)) / mass)))
+    if upper - lower < 1e-4 { return ((lower + upper) / 2, 1) }
+    let mass = outcomes.values[1]
+    let v = (Self.density(lower) - Self.density(upper)) / mass
+    return (v, min(1, max(0, v * v
+      + (upper * Self.density(upper) - lower * Self.density(lower)) / mass)))
+  }
+
+  // Integrate the conditional density relative to its value at the boundary.
+  // Working in scaled offsets avoids both CDF underflow and cancellation in variance.
+  private static func tailMoments(from lower: Double, to upper: Double) -> (Double, Double) {
+    let scale = max(1, lower)
+    let extent = min(40, (upper - lower) * scale)
+    guard extent > 0 else { return (lower, 1) }
+    let count = 2 * max(8, Int(ceil(extent * 8)))
+    let step = extent / Double(count)
+    var mass = 0.0, first = 0.0, second = 0.0
+    for i in 0...count {
+      let x = Double(i) * step
+      let offset = x / scale
+      let weight = (i == 0 || i == count ? 1.0 : i.isMultiple(of: 2) ? 2.0 : 4.0)
+        * exp(-lower * offset - offset * offset / 2)
+      mass += weight
+      first += weight * offset
+      second += weight * offset * offset
+    }
+    let mean = first / mass
+    return (lower + mean, min(1, max(0, 1 - (second / mass - mean * mean))))
   }
 }
 
@@ -76,10 +96,10 @@ nonisolated enum PredictorSkill {
   static func forecast(
     _ rows: [PredictorGame], red: [Int], blue: [Int], at date: Double, model: SkillCandidate
   ) -> SkillForecast {
-    let games = rows.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    let games = rows.sorted(by: PredictorGame.ordered)
     switch model {
     case .phases, .categories, .experience, .consistency:
-      return componentForecast(games, red: red, blue: blue, model: model)
+      return componentForecast(games, red: red, blue: blue, at: date, model: model)
     default: break
     }
     let temporal = model == .temporal || model == .forward
@@ -115,7 +135,7 @@ nonisolated enum PredictorSkill {
         threshold = drawMargin(ties: ties, count: i, players: 4)
         let variance = cavity.reduce(4 * beta * beta) { $0 + $1.variance }
         let prediction = SkillForecast(mean: mean, deviation: sqrt(variance), margin: threshold)
-        var (v, w) = prediction.correction(g.result)
+        var (v, w) = prediction.correction(g.result ?? 0)
         if model == .margin, g.result == (g.redPoints - g.bluePoints).signum() {
           // Continuous alliance margin replaces the ordinal observation.
           // Scale points from earlier margins only, with a weak scale prior.
@@ -178,7 +198,7 @@ nonisolated extension PredictorSkill {
   // innovations. Estimate variance of their SUM directly from prior errors,
   // which includes the cross-component covariance terms.
   fileprivate static func componentForecast(
-    _ games: [PredictorGame], red: [Int], blue: [Int], model: SkillCandidate
+    _ games: [PredictorGame], red: [Int], blue: [Int], at date: Double, model: SkillCandidate
   ) -> SkillForecast {
     let leaves = EventRatings.componentFields(season: games.first?.season ?? 0).map(\.key)
     let keys =
@@ -208,7 +228,7 @@ nonisolated extension PredictorSkill {
       // For incomplete detail use only the final-margin variant for this
       // candidate's entire prefix. A missing leaf is never a measured zero.
       guard fields.allSatisfy({ game.redFields[$0] != nil && game.blueFields[$0] != nil }) else {
-        return forecast(games, red: red, blue: blue, at: game.start, model: .margin)
+        return forecast(games, red: red, blue: blue, at: date, model: .margin)
       }
       let total = Double(game.redPoints - game.bluePoints)
       var observation = fields.map { Double(game.redFields[$0]! - game.blueFields[$0]!) }

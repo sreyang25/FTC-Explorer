@@ -58,8 +58,24 @@ for (const [query, suffix, field] of [
     assert.deepEqual(JSON.parse(body)[field], value ?? []);
   }
 }
+for (const [path, query, data] of [
+  ["advancement/ABC?excludeSkipped=true", "advancement&eventCode=abc", { slots: 5, advancesTo: "REGIONAL", advancement: null }],
+  ["advancement/ABC/points", "advancementPoints&eventCode=ABC", [{ team: 7641, points: [50, 12, 10, 18, 10] }]],
+  ["advancement/ABC/source", "advancementSource&eventCode=ABC", [{ advancedFrom: "QUAL", slots: 2 }]],
+  ["alliances/ABC/selection", "allianceSelection&eventCode=ABC", { selections: null, count: 0 }],
+  ["teams?eventCode=ABC&page=2", "eventTeams&eventCode=ABC&page=2", { teams: [], pageCurrent: 2, pageTotal: 2 }],
+]) {
+  payload = data;
+  const [code, body, url] = await invoke("season=2026&resource=" + query);
+  assert.equal(code, 200);
+  assert.equal(url, "https://ftc-api.firstinspires.org/v2.0/2026/" + path);
+  assert.deepEqual(JSON.parse(body), { season: 2026, eventCode: "ABC", data });
+}
+payload = { advancement: [] };
+assert.equal((await invoke("resource=advancementPoints&eventCode=ABC"))[0], 502);
 payload = { events: "invalid" };
 assert.equal((await invoke("resource=events"))[0], 502);
 status = 204;
 assert.deepEqual(JSON.parse((await invoke("resource=events"))[1]).events, []);
+assert.equal(JSON.parse((await invoke("resource=advancement&eventCode=ABC"))[1]).data, null);
 console.log("Directory compatibility, competition routes, validation, and missing data passed.");

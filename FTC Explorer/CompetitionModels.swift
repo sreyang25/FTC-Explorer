@@ -44,13 +44,17 @@ nonisolated struct FTCMatchResults: Codable, Sendable {
 
 // Hybrid schedules and results share a match identity. Scheduled matches may
 // have no results yet, and the results feed omits scheduled start times.
-nonisolated struct FTCMatch: Codable, Sendable {
+nonisolated struct FTCMatch: Codable, Equatable, Sendable {
     let tournamentLevel: String?
     let series: Int?
     let matchNumber: Int?
     let description: String?
     let startTime: String?
     let actualStartTime: String?
+    let actualEndTime: String?
+    let forfeit: Bool?
+    let redForfeit: Bool?
+    let blueForfeit: Bool?
     let postResultTime: String?
     let modifiedOn: String?
     let videoURL: String?
@@ -65,7 +69,7 @@ nonisolated struct FTCMatch: Codable, Sendable {
     let teams: [FTCMatchTeam]?
 }
 
-nonisolated struct FTCMatchTeam: Codable, Sendable {
+nonisolated struct FTCMatchTeam: Codable, Equatable, Sendable {
     let teamNumber: Int?
     let teamName: String?
     let station: String?
@@ -82,7 +86,7 @@ nonisolated struct FTCScoreDetails: Codable, Sendable {
     let matchScores: [FTCMatchScore]
 }
 
-nonisolated struct FTCMatchScore: Codable, Sendable {
+nonisolated struct FTCMatchScore: Codable, Equatable, Sendable {
     let matchLevel: String?
     let matchSeries: Int?
     let matchNumber: Int?
@@ -91,7 +95,7 @@ nonisolated struct FTCMatchScore: Codable, Sendable {
 }
 
 // Each season has different scoring fields, including nested arrays and objects.
-nonisolated enum FTCScoreValue: Codable, Sendable {
+nonisolated enum FTCScoreValue: Codable, Equatable, Sendable {
     case number(Double), flag(Bool), text(String), array([Self]), object([String: Self]), null
 
     init(from decoder: Decoder) throws {
@@ -140,4 +144,18 @@ nonisolated struct FTCRanking: Codable, Sendable {
     let sortOrder4: Double?
     let sortOrder5: Double?
     let sortOrder6: Double?
+}
+
+nonisolated enum FTCCompetitionError: LocalizedError {
+    case invalidRequest, accessDenied, notFound, unavailable, invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidRequest: "Check the season, event code and tournament level."
+        case .accessDenied: "Access to FTC competition data was denied."
+        case .notFound: "No competition data was found for this event and season."
+        case .unavailable: "Competition data is temporarily unavailable. Please try again later."
+        case .invalidResponse: "Couldn’t read the competition data."
+        }
+    }
 }

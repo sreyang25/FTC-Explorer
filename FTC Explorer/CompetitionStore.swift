@@ -1,29 +1,79 @@
 import Foundation
 import Observation
 
-// Share in-flight tasks between tabs. A failed request never enters the cache.
+nonisolated struct ObservedResponse<Value: Sendable>: Sendable {
+    let value: Value
+    let observed: Date
+}
+
+// A cancelled caller stops waiting immediately. A shared request stays alive
+// until its last consumer leaves.
 @MainActor
 private final class ResponseCache<Value: Sendable> {
-    private var saved: [String: (expires: ContinuousClock.Instant, value: Value)] = [:]
-    private var pending: [String: Task<Value, Error>] = [:]
+    private struct Flight {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<ObservedResponse<Value>, Error>]
+    }
 
-    func get(_ key: String, seconds: Int = 120,
-             cacheWhen: (Value) -> Bool = { _ in true },
+    private var saved: [String: (expires: ContinuousClock.Instant, response: ObservedResponse<Value>)] = [:]
+    private var pending: [String: Flight] = [:]
+
+    func cached(_ key: String) -> ObservedResponse<Value>? {
+        guard let entry = saved[key], entry.expires > .now else { return nil }
+        return entry.response
+    }
+
+    func get(_ key: String, seconds: Int = 120, cacheWhen: @escaping (Value) -> Bool = { _ in true },
              load: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        try await observed(key, seconds: seconds, cacheWhen: cacheWhen, load: load).value
+    }
+
+    func observed(_ key: String, seconds: Int = 120, cacheWhen: @escaping (Value) -> Bool = { _ in true },
+                  load: @escaping @MainActor () async throws -> Value) async throws -> ObservedResponse<Value> {
         try Task.checkCancellation()
-        if let entry = saved[key], entry.expires > .now { return entry.value }
-        if let task = pending[key] { return try await task.value }
-        let task = Task { try await load() }
-        pending[key] = task
-        defer { pending[key] = nil }
-        let value = try await task.value
-        guard cacheWhen(value) else { return value }
-        saved = saved.filter { $0.value.expires > .now }
-        if saved.count >= 40, let oldest = saved.min(by: { $0.value.expires < $1.value.expires }) {
-            saved[oldest.key] = nil
+        if let response = cached(key) { return response }
+        let waiter = UUID()
+        let response = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if pending[key] != nil {
+                    pending[key]?.waiters[waiter] = continuation
+                    return
+                }
+                let id = UUID()
+                let task = Task {
+                    let result: Result<ObservedResponse<Value>, Error>
+                    do {
+                        let value = try await load()
+                        result = .success(.init(value: value, observed: .now))
+                    } catch {
+                        result = .failure(error)
+                    }
+                    guard let flight = pending[key], flight.id == id else { return }
+                    pending[key] = nil
+                    if case .success(let response) = result, cacheWhen(response.value) {
+                        saved = saved.filter { $0.value.expires > .now }
+                        if saved.count >= 40, let oldest = saved.min(by: { $0.value.expires < $1.value.expires }) {
+                            saved[oldest.key] = nil
+                        }
+                        saved[key] = (.now.advanced(by: .seconds(seconds)), response)
+                    }
+                    for continuation in flight.waiters.values { continuation.resume(with: result) }
+                }
+                pending[key] = Flight(id: id, task: task, waiters: [waiter: continuation])
+            }
+        } onCancel: {
+            Task { @MainActor in
+                guard let continuation = self.pending[key]?.waiters.removeValue(forKey: waiter) else { return }
+                continuation.resume(throwing: CancellationError())
+                if let flight = self.pending[key], flight.waiters.isEmpty {
+                    self.pending[key] = nil
+                    flight.task.cancel()
+                }
+            }
         }
-        saved[key] = (.now.advanced(by: .seconds(seconds)), value)
-        return value
+        try Task.checkCancellation()
+        return response
     }
 }
 
@@ -42,10 +92,84 @@ final class CompetitionStore {
     private let published = ResponseCache<RankingPage>()
     private let seasons = ResponseCache<[Int]>()
 
+    // Retain selection checkpoints during this app session for strict as-of
+    // views and backtesting. The ordinary response cache still owns fetching.
+    private var selectionHistory: [String: [SelectionCheckpoint]] = [:]
+
+    func recordSelection(_ result: PredictorEventLoad, season: Int) {
+        guard let collection = result.collection else { return }
+        let key = "\(season)/\(result.code)"
+        if selectionHistory[key]?.last?.games == collection.games { return }
+        if selectionHistory[key] == nil, selectionHistory.count >= 100,
+           let oldest = selectionHistory.min(by: {
+               ($0.value.last?.observed ?? .distantPast) < ($1.value.last?.observed ?? .distantPast)
+           })?.key {
+            selectionHistory[oldest] = nil
+        }
+        selectionHistory[key, default: []].append(
+            SelectionCheckpoint(event: result.code, observed: .now, games: collection.games)
+        )
+        if let count = selectionHistory[key]?.count, count > 48 {
+            selectionHistory[key]?.removeFirst(count - 48)
+        }
+    }
+
+    func selectionCheckpoints(season: Int, codes: Set<String>) -> [SelectionCheckpoint] {
+        codes.flatMap { selectionHistory["\(season)/\($0)"] ?? [] }
+    }
+
+    private let publicAllocations = ResponseCache<StrategyEventData.Allocation?>()
+
+    func cachedPublicAllocation(_ event: String, season: Int) async throws -> StrategyEventData.Allocation? {
+        try await publicAllocations.get("\(season)/\(event.uppercased())", seconds: 600) {
+            try await self.publicAllocation(event, season: season)
+        }
+    }
+
+    private let selectionAllocations = ResponseCache<FTCAdvancementAllocation?>()
+    private let selectionPoints = ResponseCache<[FTCAdvancementPoints]?>()
+    private let selectionSources = ResponseCache<[FTCAdvancementSource]?>()
+    private let selectionRosters = ResponseCache<FTCStrategyRoster?>()
+    private let selectionInvitations = ResponseCache<FTCAllianceInvitations?>()
+
+    func advancementAllocation(_ event: String, season: Int) async throws -> ObservedResponse<FTCAdvancementAllocation?> {
+        try await selectionAllocations.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("advancement", event: event, season: season)
+        }
+    }
+
+    func advancementPoints(_ event: String, season: Int) async throws -> ObservedResponse<[FTCAdvancementPoints]?> {
+        try await selectionPoints.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("advancementPoints", event: event, season: season)
+        }
+    }
+
+    func advancementSources(_ event: String, season: Int) async throws -> ObservedResponse<[FTCAdvancementSource]?> {
+        try await selectionSources.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("advancementSource", event: event, season: season)
+        }
+    }
+
+    func advancementRoster(_ event: String, season: Int, page: Int) async throws -> ObservedResponse<FTCStrategyRoster?> {
+        try await selectionRosters.observed("\(season)/\(event.uppercased())/\(page)", seconds: 600) { [service] in
+            try await service.selectionFeed("eventTeams", event: event, season: season, page: page)
+        }
+    }
+
+    func allianceInvitations(_ event: String, season: Int) async throws -> ObservedResponse<FTCAllianceInvitations?> {
+        try await selectionInvitations.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("allianceSelection", event: event, season: season)
+        }
+    }
+
     private let directory = ResponseCache<TeamPage>()
     func teamPage(_ page: Int, season: Int?) async throws -> TeamPage {
         try await directory.get("\(season ?? 0)/\(page)", seconds: 600) { [service] in
-            try await service.fetchTeams(page: page, season: season)
+            let response = try await service.fetchTeams(page: page, season: season)
+            guard response.pageCurrent == page, season == nil || response.season == season else {
+                throw FTCCompetitionError.invalidResponse
+            }
+            return response
         }
     }
 
@@ -64,10 +188,16 @@ final class CompetitionStore {
     }
 
     func events(season: Int?, team: Int? = nil) async throws -> FTCEventList {
-        let response = try await listings.get("\(season ?? 0)/\(team ?? 0)", seconds: 600) { [service] in
-            try await service.fetchEvents(season: season, teamNumber: team)
+        try await observedEvents(season: season, team: team).value
+    }
+
+    func observedEvents(season: Int?, team: Int?) async throws -> ObservedResponse<FTCEventList> {
+        let response = try await listings.observed("\(season ?? 0)/\(team ?? 0)", seconds: 600) { [service] in
+            let list = try await service.fetchEvents(season: season, teamNumber: team)
+            guard season == nil || season == list.season else { throw FTCCompetitionError.invalidResponse }
+            return list
         }
-        if season == nil { currentSeason = response.season }
+        if season == nil { currentSeason = response.value.season }
         return response
     }
 
@@ -78,29 +208,65 @@ final class CompetitionStore {
     }
 
     func matches(_ code: String, season: Int) async throws -> [FTCMatch] {
-        try await results.get("\(season)/\(code)") { [service] in
+        try await observedMatches(code, season: season).value.matches
+    }
+
+    func observedMatches(_ event: String, season: Int) async throws -> ObservedResponse<FTCMatchResults> {
+        let code = event.uppercased()
+        return try await results.observed("\(season)/\(code)") { [service] in
             let response = try await service.fetchMatches(eventCode: code, season: season)
             guard response.season == season, response.eventCode.caseInsensitiveCompare(code) == .orderedSame else {
                 throw FTCCompetitionError.invalidResponse
             }
             return response
-        }.matches
+        }
     }
 
     func schedule(_ code: String, season: Int, level: TournamentLevel) async throws -> [FTCMatch] {
-        try await schedules.get("\(season)/\(code)/\(level.rawValue)") { [service] in
-            try await service.fetchSchedule(eventCode: code, level: level, season: season)
-        }.schedule
+        try await observedSchedule(code, season: season, level: level).value.schedule
+    }
+
+    func observedSchedule(_ event: String, season: Int, level: TournamentLevel) async throws
+        -> ObservedResponse<FTCEventSchedule> {
+        let code = event.uppercased()
+        return try await schedules.observed("\(season)/\(code)/\(level.rawValue)") { [service] in
+            let response = try await service.fetchSchedule(eventCode: code, level: level, season: season)
+            guard response.season == season, response.level == level, response.eventCode.uppercased() == code else {
+                throw FTCCompetitionError.invalidResponse
+            }
+            return response
+        }
     }
 
     func rankings(_ code: String, season: Int) async throws -> [FTCRanking] {
-        try await standings.get("\(season)/\(code)") { [service] in
-            try await service.fetchRankings(eventCode: code, season: season)
-        }.rankings
+        try await observedRankings(code, season: season).value.rankings
+    }
+
+    func observedRankings(_ code: String, season: Int) async throws -> ObservedResponse<FTCEventRankings> {
+        let code = code.uppercased()
+        return try await standings.observed("\(season)/\(code)") { [service] in
+            let response = try await service.fetchRankings(eventCode: code, season: season)
+            guard response.season == season, response.eventCode.uppercased() == code else {
+                throw FTCCompetitionError.invalidResponse
+            }
+            return response
+        }
+    }
+
+    func cachedRankings(_ code: String, season: Int, before cutoff: Date) -> [FTCRanking] {
+        guard let response = standings.cached("\(season)/\(code.uppercased())"),
+              response.observed < cutoff else { return [] }
+        return response.value.rankings
     }
 
     func scores(_ code: String, season: Int, level: TournamentLevel) async throws -> FTCScoreDetails {
-        try await breakdowns.get("\(season)/\(code)/\(level.rawValue)") { [service] in
+        try await observedScores(code, season: season, level: level).value
+    }
+
+    func observedScores(_ event: String, season: Int, level: TournamentLevel) async throws
+        -> ObservedResponse<FTCScoreDetails> {
+        let code = event.uppercased()
+        return try await breakdowns.observed("\(season)/\(code)/\(level.rawValue)") { [service] in
             let response = try await service.fetchScores(eventCode: code, level: level, season: season)
             guard response.season == season, response.level == level,
                   response.eventCode.caseInsensitiveCompare(code) == .orderedSame else {

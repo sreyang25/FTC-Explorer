@@ -6,7 +6,9 @@ struct ContentView: View {
             Tab("Explore", systemImage: "safari") { ExploreView() }
             Tab("Rankings", systemImage: "list.number") { RankingsView() }
             Tab("Events", systemImage: "calendar") { EventsView() }
-            Tab("Predictor", systemImage: "chart.xyaxis.line") { MatchPredictorView() }
+            Tab("Predictor", systemImage: "chart.xyaxis.line") {
+                NavigationStack { MatchPredictorView() }
+            }
             Tab("Community", systemImage: "person.2") { CommunityView() }
             Tab("Profile", systemImage: "person.crop.circle") { ProfileView() }
         }
@@ -90,6 +92,13 @@ struct ExploreView: View {
                     SeasonBanner()
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                    NavigationLink {
+                        AllianceSelectionView()
+                    } label: {
+                        Label("Alliance Selection", systemImage: "person.2.badge.plus")
+                            .font(.headline)
+                    }
+                    .glassRow(interactive: true)
                 }
                 if !results.isEmpty {
                     Section {

@@ -5,73 +5,227 @@ struct Snapshot: Decodable {
   let season: Int
   let matches: [FTCMatch]
   let details: [FTCScoreDetails]
+  // Optional UTC observation times for archives with per-feed provenance.
+  let resultsObserved: Double?
+  let detailsObserved: [String: Double]?
+  let playoffSchedule: FTCEventSchedule?
+  let playoffScheduleObserved: Double?
+
+  var collection: PredictorCollection {
+    PredictorCollection.collect(season: season, event: event, matches: matches,
+      observed: resultsObserved.map(Date.init(timeIntervalSince1970:)),
+      details: details.map { feed in
+        (feed, detailsObserved?[feed.level.rawValue].map(Date.init(timeIntervalSince1970:)))
+      }, playoffSchedule: playoffSchedule.flatMap { schedule in
+        playoffScheduleObserved.map { (schedule, Date(timeIntervalSince1970: $0)) }
+      })
+  }
 }
 
-struct Evaluation {
-  var count = 0, correct = 0.0
-  var brier = 0.0, loss = 0.0, score = 0.0, margin = 0.0
-  var scores = 0
+private struct Prediction {
+  var outcomes: OutcomeProbabilities? = nil
+  var points: [Double]? = nil
+  var interval: ClosedRange<Int>? = nil
+}
+
+private struct Evaluation {
+  var outcomeN = 0, scoreN = 0, intervalN = 0, covered = 0
+  var correct = 0.0, brier = 0.0, loss = 0.0, scoreError = 0.0
+  var marginError = 0.0, signedError = 0.0
   var bins = [Int: (sum: Double, wins: Int, n: Int)]()
-  mutating func add(_ probabilities: [Double], game: PredictorGame, points: [Double]?) {
-    count += 1
-    let outcome = game.result + 1
-    let maxP = probabilities.max()!
-    // Fractional credit is the expected accuracy under uniform argmax tie breaking.
-    if maxP - probabilities[outcome] < 1e-12 {
-      correct += 1 / Double(probabilities.filter { maxP - $0 < 1e-12 }.count)
+  var predicted = [0.0, 0, 0], observed = [0, 0, 0]
+
+  mutating func add(_ prediction: Prediction, game: PredictorGame) {
+    if let probabilities = prediction.outcomes?.values, let result = game.result {
+      let outcome = result + 1
+      let best = probabilities.max() ?? 0
+      if best - probabilities[outcome] < 1e-12 {
+        correct += 1 / Double(probabilities.filter { best - $0 < 1e-12 }.count)
+      }
+      outcomeN += 1
+      loss -= log(max(1e-15, probabilities[outcome]))
+      for i in probabilities.indices {
+        let truth = i == outcome ? 1 : 0
+        brier += pow(probabilities[i] - Double(truth), 2)
+        predicted[i] += probabilities[i]
+        observed[i] += truth
+        let key = 10 * i + min(4, Int(probabilities[i] * 5))
+        var bin = bins[key, default: (0, 0, 0)]
+        bin.sum += probabilities[i]
+        bin.wins += truth
+        bin.n += 1
+        bins[key] = bin
+      }
     }
-    loss -= log(max(1e-15, probabilities[outcome]))
-    for i in probabilities.indices {
-      let truth = i == outcome ? 1 : 0
-      brier += pow(probabilities[i] - Double(truth), 2)
-      let key = 10 * i + min(4, Int(probabilities[i] * 5))
-      var bin = bins[key, default: (0, 0, 0)]
-      bin.sum += probabilities[i]
-      bin.wins += truth
-      bin.n += 1
-      bins[key] = bin
-    }
-    if let points {
+    if let points = prediction.points {
       let r = points[0] - Double(game.redPoints)
       let b = points[1] - Double(game.bluePoints)
-      scores += 1
-      score += (abs(r) + abs(b)) / 2
-      margin += abs(r - b)
+      scoreN += 1
+      scoreError += (abs(r) + abs(b)) / 2
+      marginError += abs(r - b)
+      signedError += r - b
+    }
+    if let interval = prediction.interval {
+      intervalN += 1
+      if interval.contains(game.redPoints - game.bluePoints) { covered += 1 }
     }
   }
+
+  func value(_ total: Double, _ n: Int) -> String {
+    n == 0 ? "—" : String(format: "%.3f", total / Double(n))
+  }
+
   var summary: String {
-    let n = Double(count)
-    let mae =
-      scores > 0
-      ? String(format: "%.2f %.2f", score / Double(scores), margin / Double(scores)) : "— —"
-    return String(format: "%d %.3f %.3f %.3f ", count, Double(correct) / n, brier / n, loss / n)
-      + mae
+    [String(outcomeN), value(correct, outcomeN), value(brier, outcomeN), value(loss, outcomeN),
+     String(scoreN), value(scoreError, scoreN), value(marginError, scoreN), value(signedError, scoreN),
+     value(-signedError, scoreN), "\(covered)/\(intervalN)"].joined(separator: " ")
+  }
+
+  var calibration: String {
+    guard outcomeN > 0 else { return "" }
+    let totals = zip(predicted, observed).map { value($0.0, outcomeN) + "/" + value(Double($0.1), outcomeN) }
+    let detail = bins.keys.sorted().compactMap { key -> String? in
+      guard let bin = bins[key] else { return nil }
+      return "\(key):\(bin.n)/\(value(bin.sum, bin.n))/\(value(Double(bin.wins), bin.n))"
+    }
+    return "frequency B/D/R \(totals.joined(separator: " ")) | calibration \(detail.joined(separator: " "))"
   }
 }
 
-func opr(_ prefix: [PredictorGame], target: PredictorGame) -> [Double]? {
-  var estimates = [Int: Double]()
-  var counts = [Int: Int]()
-  for group in Dictionary(grouping: prefix.filter { !$0.playoff }, by: \.event).values {
-    let lineups = group.flatMap { [$0.red, $0.blue] }
-    let points = group.flatMap { [Double($0.redPoints), Double($0.bluePoints)] }
-    let teams = Set(lineups.joined()).sorted()
-    guard lineups.count >= teams.count else { continue }
-    let matrix = teams.flatMap { t in lineups.map { $0.contains(t) ? 1.0 : 0.0 } }
-    guard
-      let fit = RatingLeastSquares.solve(
-        matrix: matrix, rows: lineups.count, columns: teams.count, observations: points, targets: 1)?
-        .first
-    else { continue }
-    for (i, t) in teams.enumerated() {
-      let n = lineups.filter { $0.contains(t) }.count
-      estimates[t, default: 0] += Double(n) * fit[i]
-      counts[t, default: 0] += n
-    }
+private struct ReplayFold {
+  let rows: [PredictorGame]
+  let targets: [PredictorGame]
+  let mode: PredictorAvailability
+
+  func request(_ game: PredictorGame) -> PredictionRequest {
+    .init(season: game.season, red: game.red, blue: game.blue,
+      cutoff: game.timing.start ?? .distantPast, mode: mode, target: game.id)
   }
-  guard (target.red + target.blue).allSatisfy({ counts[$0] != nil }) else { return nil }
-  return [target.red, target.blue].map { side in
-    side.reduce(0) { $0 + estimates[$1]! / Double(counts[$1]!) }
+
+  func run() throws {
+    guard targets.count >= 5,
+      let trainEnd = targets[targets.count * 60 / 100].timing.start,
+      let freeze = targets[targets.count * 80 / 100].timing.start else {
+      if let season = rows.first?.season {
+        print("\(season) \(mode.rawValue) | insufficient ordered targets (\(targets.count))")
+      }
+      return
+    }
+    let train = targets.filter { ($0.timing.start ?? .distantPast) < trainEnd }
+    let development = targets.filter {
+      guard let start = $0.timing.start else { return false }
+      return start >= trainEnd && start < freeze
+    }
+    let heldout = targets.filter { ($0.timing.start ?? .distantPast) >= freeze }
+    let models = SkillCandidate.allCases
+    let penalties = [6.0, 2, 18]
+    // A development label can tune the model only if that exact version was
+    // available by freeze. The latest export is still useful for evaluation.
+    let known = development.filter {
+      $0.timing.available(in: mode).map { $0 < freeze } == true
+    }
+    var tuning = [Double: Evaluation]()
+    var oprErrors = [Double]()
+    var classicDev = [SkillCandidate: Evaluation]()
+    for game in known {
+      for penalty in penalties {
+        let forecast = try PredictorEngine.forecast(rows, request: request(game),
+          models: penalty == 6 ? models : [], penalty: penalty, components: false,
+          residuals: false, baselines: penalty == 6)
+        tuning[penalty, default: Evaluation()].add(
+          .init(points: forecast.scores.map { [Double($0.red), Double($0.blue)] }), game: game)
+        if let points = forecast.opr {
+          oprErrors.append(Double(game.redPoints - game.bluePoints) - (points[0] - points[1]))
+        }
+        for (model, skill) in forecast.skills {
+          classicDev[model, default: Evaluation()].add(.init(outcomes: skill.outcomes), game: game)
+        }
+      }
+    }
+    let penalty = penalties.filter { tuning[$0, default: Evaluation()].scoreN >= 5 }.min {
+      let l = tuning[$0, default: Evaluation()]
+      let r = tuning[$1, default: Evaluation()]
+      return l.marginError / Double(l.scoreN) < r.marginError / Double(r.scoreN)
+    } ?? 6
+    let commonDev = known.filter { $0.result != nil }.count
+    let devWinner = commonDev >= 20 ? models.filter { classicDev[$0]?.outcomeN == commonDev }.min {
+      guard let l = classicDev[$0], let r = classicDev[$1] else { return false }
+      return (l.loss, l.brier, $0.rawValue) < (r.loss, r.brier, $1.rawValue)
+    } : nil
+    let names = models.map(\.rawValue) + ["Score margin", "Replay blend", "OPR", "Alliance mean", "Frequencies"]
+    var metrics = [String: Evaluation]()
+    var denominators = [String: Int]()
+    var margins = [Double]()
+    var residualSizes = [Int]()
+    var breakdownSizes = [Int]()
+    for game in heldout {
+      let output = try PredictorEngine.forecast(rows, request: request(game), models: models,
+        penalty: penalty, penaltyEffectiveFrom: freeze, components: false, baselines: true)
+      residualSizes.append(output.residualCount)
+      breakdownSizes.append(output.breakdownMatches)
+      margins.append(contentsOf: output.marginErrors)
+      let minExperience = (game.red + game.blue).map { output.experience[$0, default: 0] }.min() ?? 0
+      let groups = ["all", game.id.level.rawValue,
+        minExperience < 5 ? "experience 0–4" : minExperience < 15 ? "experience 5–14" : "experience 15+"]
+      var predictions = output.skills.mapValues { Prediction(outcomes: $0.outcomes) }
+        .reduce(into: [String: Prediction]()) { $0[$1.key.rawValue] = $1.value }
+      predictions["Score margin"] = .init(outcomes: output.distribution?.probabilities,
+        points: output.scores.map { [Double($0.red), Double($0.blue)] },
+        interval: output.distribution?.central80)
+      if let classic = output.skills[.classic]?.outcomes.values,
+        let score = output.distribution?.probabilities.values {
+        predictions["Replay blend"] = .init(outcomes: .init(blue: classic[0] + score[0],
+          draw: classic[1] + score[1], red: classic[2] + score[2]))
+      }
+      if let points = output.opr {
+        let expected = points[0] - points[1]
+        let distribution = ScoreMarginDistribution(expected: expected, errors: oprErrors, minimum: 3)
+        predictions["OPR"] = .init(outcomes: distribution?.probabilities, points: points,
+          interval: distribution?.central80)
+      }
+      predictions["Alliance mean"] = .init(points: output.historicalMean.map { [$0, $0] })
+      predictions["Frequencies"] = .init(outcomes: output.frequencies)
+
+      for group in groups {
+        denominators[group, default: 0] += 1
+        for name in names {
+          let forecast = predictions[name] ?? Prediction()
+          metrics["\(group) | \(name)", default: Evaluation()].add(forecast, game: game)
+        }
+      }
+      for baseline in ["OPR", "Alliance mean", "Frequencies"] {
+        guard let reference = predictions[baseline] else { continue }
+        for candidate in models.map(\.rawValue) + ["Score margin", "Replay blend"] {
+          guard let forecast = predictions[candidate] else { continue }
+          let commonOutcome = forecast.outcomes != nil && reference.outcomes != nil
+          let commonScore = forecast.points != nil && reference.points != nil
+          guard commonOutcome || commonScore else { continue }
+          let prefix = "paired | \(candidate) vs \(baseline)"
+          metrics[prefix + " candidate", default: Evaluation()].add(.init(
+            outcomes: commonOutcome ? forecast.outcomes : nil, points: commonScore ? forecast.points : nil),
+            game: game)
+          metrics[prefix + " baseline", default: Evaluation()].add(.init(
+            outcomes: commonOutcome ? reference.outcomes : nil, points: commonScore ? reference.points : nil),
+            game: game)
+        }
+      }
+    }
+    print("\n\(targets[0].season) \(mode == .strict ? "STRICT" : "POSTED-TIME SENSITIVITY")",
+      "train/development/held out \(train.count)/\(development.count)/\(heldout.count)",
+      "| unavailable official held-out outcomes \(heldout.filter { $0.result == nil }.count)")
+    print("Development labels available by freeze \(known.count)/\(development.count)",
+      "| penalty \(penalty) | OPR development residuals \(oprErrors.count)",
+      "| development outcome selection \(devWinner?.rawValue ?? "insufficient support")")
+    print("Stratum attempted", denominators.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
+    print("Held-out residual sample sizes", residualSizes, "| raw calibration residual mean",
+      Evaluation().value(margins.reduce(0, +), margins.count))
+    print("Verified component matches per held-out prefix", breakdownSizes)
+    print("OutcomeN accuracy Brier logLoss scoreN scoreMAE marginMAE signedMarginError residualBias intervalCovered/N")
+    for key in metrics.keys.sorted() {
+      guard let evaluation = metrics[key] else { continue }
+      print(key, evaluation.summary)
+      if key.hasPrefix("all |"), !evaluation.calibration.isEmpty { print("  ", evaluation.calibration) }
+    }
   }
 }
 
@@ -79,112 +233,39 @@ func opr(_ prefix: [PredictorGame], target: PredictorGame) -> [Double]? {
   static func main() throws {
     let input = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     let snapshots = try JSONDecoder().decode([Snapshot].self, from: input)
-    let games = snapshots.flatMap {
-      PredictorGame.collect(
-        season: $0.season, event: $0.event, matches: $0.matches, details: $0.details)
-    }
+    let collections = snapshots.map(\.collection)
+    let games = collections.flatMap(\.games)
     try PredictorChecks.run(games)
-    print("Eligible", games.count, "of", snapshots.reduce(0) { $0 + $1.matches.count })
-    for year in Set(games.map(\.season)).sorted() {
-      let rows = games.filter { $0.season == year }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
-      for strict in [true, false] {
-        var metrics = [String: Evaluation]()
-        let train = rows[Int(Double(rows.count) * 0.6)].start
-        let test = rows[Int(Double(rows.count) * 0.8)].start
-        var devOPRErrors = [Double]()
-        for g in rows where g.start >= train {
-          let earlier = PredictorGame.prefix(
-            rows, season: year, before: g.start, postedOnly: !strict)
-          let sides = Set(g.red + g.blue)
-          let events = Set(
-            earlier.filter { !sides.isDisjoint(with: $0.red + $0.blue) }.map(\.event)
-          ).union([g.event])
-          let prefix = earlier.filter { events.contains($0.event) }
-          let phase = g.start < test ? "dev" : "test"
-          let experience = sides.map { t in prefix.filter { ($0.red + $0.blue).contains(t) }.count }
-            .min()!
-          let groups = [
-            phase, phase + (g.playoff ? "/playoff" : "/qual"),
-            phase + (experience < 5 ? "/0-4" : experience < 15 ? "/5-14" : "/15+"),
-          ]
-          func add(_ name: String, _ p: [Double], _ pts: [Double]? = nil) {
-            for group in groups {
-              metrics[group + " " + name, default: Evaluation()].add(p, game: g, points: pts)
-            }
-          }
-          let scores = PredictorScores.calculate(
-            prefix, red: g.red, blue: g.blue, components: false)
-          let baseline = opr(prefix, target: g)
-          for model in SkillCandidate.allCases {
-            let forecast = PredictorSkill.forecast(
-              prefix, red: g.red, blue: g.blue, at: g.start, model: model)
-            precondition(
-              forecast.percentages.reduce(0, +) == 100
-                && abs(forecast.probabilities.reduce(0, +) - 1) < 1e-10)
-            add(
-              model.rawValue, forecast.probabilities,
-              scores.map { [Double($0.red), Double($0.blue)] })
-            if baseline != nil { add("paired-" + model.rawValue, forecast.probabilities) }
-          }
-          let average =
-            Double(prefix.reduce(0) { $0 + $1.redPoints + $1.bluePoints })
-            / Double(max(1, 2 * prefix.count))
-          add(
-            "frequency+mean",
-            (-1...1).map { outcome in
-              Double(1 + prefix.filter { $0.result == outcome }.count) / Double(3 + prefix.count)
-            }, prefix.isEmpty ? nil : [average, average])
-          if let baseline {
-            let margin = baseline[0] - baseline[1]
-            let sd = sqrt((2500 + devOPRErrors.reduce(0, +)) / Double(1 + devOPRErrors.count))
-            add(
-              "OPR", SkillForecast(mean: margin, deviation: sd, margin: 0.5).probabilities, baseline
-            )
-            if phase == "dev" {
-              devOPRErrors.append(pow(margin - Double(g.redPoints - g.bluePoints), 2))
-            }
-          }
+    let exclusions = collections.reduce(into: [PredictorExclusion: Int]()) {
+      $0.merge($1.exclusions, uniquingKeysWith: +)
+    }
+    print("Normalized", games.count, "of", snapshots.reduce(0) { $0 + $1.matches.count },
+      "| exclusions", exclusions.sorted { $0.key.rawValue < $1.key.rawValue })
+    for season in Set(games.map(\.season)).sorted() {
+      let rows = games.filter { $0.season == season }
+      let targets = Dictionary(grouping: rows, by: \.id).values.compactMap { versions in
+        versions.filter { !$0.timing.indeterminate && $0.timing.start != nil }.max {
+          ($0.timing.observed ?? .distantPast) < ($1.timing.observed ?? .distantPast)
         }
-        print(
-          "\n", year, strict ? "STRICT" : "POSTED-TIME SENSITIVITY", "dev/test starts", train, test)
-        print("split model N accuracy Brier logLoss scoreMAE marginMAE")
-        for key in metrics.keys.sorted() {
-          let m = metrics[key]!
-          print(key, m.summary)
-          if key.hasPrefix("test ") {
-            print(
-              "calibration (class/bin, N, predicted, observed)",
-              m.bins.keys.sorted().map { k in
-                let b = m.bins[k]!
-                return String(
-                  format: "%d:%d/%.3f/%.3f", k, b.n, b.sum / Double(b.n),
-                  Double(b.wins) / Double(b.n))
-              }.joined(separator: " "))
-          }
-        }
+      }.sorted(by: PredictorGame.ordered)
+      for mode in PredictorAvailability.allCases {
+        try ReplayFold(rows: rows, targets: targets, mode: mode).run()
       }
-      let last = rows.last!
-      for model in SkillCandidate.allCases {
-        for size in 1...2 {
-          let r = Array(last.red.prefix(size))
-          let b = Array(last.blue.prefix(size))
-          let f = PredictorSkill.forecast(
-            rows, red: r, blue: b, at: last.start + 86400, model: model)
-          let mirror = PredictorSkill.forecast(
-            rows, red: b, blue: r, at: last.start + 86400, model: model)
-          precondition(
-            abs(f.probabilities[0] - mirror.probabilities[2]) < 1e-8
-              && f.percentages.reduce(0, +) == 100)
-          let scores = PredictorScores.calculate(rows, red: r, blue: b)!
-          let totals = scores.components.filter {
-            ["Autonomous total", "TeleOp total", "Awarded foul points", "Unallocated"].contains(
-              $0.name)
-          }
-          precondition(
-            totals.reduce(0) { $0 + $1.red } == scores.red
-              && totals.reduce(0) { $0 + $1.blue } == scores.blue)
-        }
+    }
+    let auditID = PredictorMatchID(season: 2026, event: "USCANOSJQ", level: .playoff, series: 2, number: 1)
+    if let target = games.first(where: { $0.id == auditID }),
+      Set(target.red) == [20373, 18715], Set(target.blue) == [22994, 7641],
+      target.redPoints == 58, target.bluePoints == 76, let cutoff = target.timing.start {
+      for mode in PredictorAvailability.allCases {
+        let output = try PredictorEngine.forecast(games, request: .init(season: 2026,
+          red: target.red, blue: target.blue, cutoff: cutoff, mode: mode, target: auditID), baselines: true)
+        print("Audit \(mode.rawValue) | matches \(output.matches) | Blue",
+          output.skills[.classic].map { String(format: "%.2f%%", $0.probabilities[0] * 100) } ?? "unavailable",
+          "| Red–Blue score", output.scores.map { "\($0.red)–\($0.blue)" } ?? "unavailable",
+          "| residuals \(output.residualCount)")
       }
+    } else {
+      print("Audit target unavailable in this snapshot")
     }
   }
 }

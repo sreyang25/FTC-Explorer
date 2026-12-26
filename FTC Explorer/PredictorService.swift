@@ -1,92 +1,135 @@
 import Foundation
 
 nonisolated struct MatchPrediction: Sendable {
-  let forecast: SkillForecast
-  let scores: PredictorScores?
-  let experience: [Int: Int]
-  let loaded, events, matches, excluded, missingDetails: Int
+  let forecast: PredictorForecast
   let season: Int
-  let marginErrors: [Double]
-  static let candidate = SkillCandidate.classic
+  let cutoff: Date
+  let listedEvents, loadedEvents, missingDetails: Int
+  let exclusions: [PredictorExclusion: Int]
+  let cachedQualAverage: [Int: Double]
 
   @concurrent static func calculate(
-    games: [PredictorGame], red: [Int], blue: [Int], season: Int,
-    loaded: Int, events: Int, excluded: Int, missingDetails: Int
+    games: [PredictorGame], request: PredictionRequest, listed: Int, loaded: Int,
+    missingDetails: Int, exclusions: [PredictorExclusion: Int], averages: [Int: Double]
   ) async throws -> Self {
-    let now = Date.now.timeIntervalSince1970
-    let history = PredictorGame.prefix(games, season: season, before: now)
-    try Task.checkCancellation()
-    let forecast = PredictorSkill.forecast(history, red: red, blue: blue, at: now, model: candidate)
-    let scores = PredictorScores.calculate(history, red: red, blue: blue)
-    // Walk forward using only results in the current event union that
-    // had become available. Cap the calibration sample for on-device use.
-    var marginErrors = [Double]()
-    if red.count == 2 {
-      for game in history.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }).suffix(48) {
-        try Task.checkCancellation()
-        let prefix = PredictorGame.prefix(history, season: season, before: game.start)
-        guard prefix.count >= 8,
-          (game.red + game.blue).allSatisfy({ t in
-            prefix.contains { $0.red.contains(t) || $0.blue.contains(t) }
-          }),
-          let earlier = PredictorScores.calculate(
-            prefix, red: game.red, blue: game.blue, components: false)
-        else { continue }
-        marginErrors.append(
-          Double((game.redPoints - game.bluePoints) - (earlier.red - earlier.blue)))
-      }
-    }
-    var experience = [Int: Int]()
-    for g in history { for t in g.red + g.blue { experience[t, default: 0] += 1 } }
-    return Self(
-      forecast: forecast, scores: scores, experience: experience, loaded: loaded, events: events,
-      matches: history.count, excluded: excluded, missingDetails: missingDetails, season: season,
-      marginErrors: marginErrors)
+    let forecast = try PredictorEngine.forecast(games, request: request)
+    return .init(forecast: forecast, season: request.season, cutoff: request.cutoff,
+      listedEvents: listed, loadedEvents: loaded, missingDetails: missingDetails,
+      exclusions: exclusions, cachedQualAverage: averages)
   }
 }
 
 extension CompetitionStore {
   func prediction(red: [Int], blue: [Int], season: Int?) async throws -> MatchPrediction {
-    guard red.count == blue.count, (1...2).contains(red.count),
-      Set(red + blue).count == red.count * 2
-    else { throw FTCCompetitionError.invalidResponse }
-    var listings = [String: FTCEvent]()
-    var year = season
-    for team in red + blue {
-      let response = try await events(season: year, team: team)
-      year = response.season
-      for event in response.events where !event.upcoming {
-        listings[event.code.uppercased()] = event
-      }
+    let year: Int
+    if let season { year = season }
+    else if let currentSeason { year = currentSeason }
+    else { year = try await events(season: nil).season }
+    guard PredictionRequest(season: year, red: red, blue: blue, cutoff: .now).balanced else {
+      throw FTCCompetitionError.invalidRequest
     }
-    guard let year else { throw FTCCompetitionError.invalidResponse }
-    var history = [PredictorGame]()
-    var loaded = 0
-    var excluded = 0
-    var missing = 0
-    for event in listings.values.sorted(by: { $0.code < $1.code }) {
-      try Task.checkCancellation()
-      guard let rows = try? await matches(event.code, season: year) else { continue }
-      loaded += 1
-      var detail = [FTCScoreDetails]()
-      for level in [TournamentLevel.qualification, .playoff]
-      where rows.contains(where: { $0.complete && $0.level == level })
-        && EventRatings.supportsComponents(season: year)
-      {
-        if let data = try? await scores(event.code, season: year, level: level) {
-          detail.append(data)
-        } else {
-          missing += 1
+    var listings = [String: FTCEvent]()
+    var attendance = [PredictorAttendance]()
+    // At most four team listings in flight, sharing the existing season cache.
+    try await withThrowingTaskGroup(of: (Int, ObservedResponse<FTCEventList>).self) { tasks in
+      for team in red + blue {
+        tasks.addTask { (team, try await self.observedEvents(season: year, team: team)) }
+      }
+      for try await (team, response) in tasks {
+        for event in response.value.events where !event.upcoming {
+          let code = event.code.uppercased()
+          listings[code] = event
+          attendance.append(.init(season: year, team: team, event: code, observed: response.observed))
         }
       }
-      let games = PredictorGame.collect(season: year, event: event, matches: rows, details: detail)
-      history += games
-      excluded += rows.filter(\.complete).count - games.count
     }
     try Task.checkCancellation()
-    if loaded == 0 && !listings.isEmpty { throw FTCCompetitionError.invalidResponse }
-    return try await MatchPrediction.calculate(
-      games: history, red: red, blue: blue, season: year,
-      loaded: loaded, events: listings.count, excluded: excluded, missingDetails: missing)
+
+    var history = [PredictorGame]()
+    var exclusions = [PredictorExclusion: Int]()
+    var loaded = Set<String>()
+    var missing = 0
+    var firstFailure: Error?
+    // Two events at a time. Each event needs at most two score feeds.
+    let ordered = listings.values.sorted { $0.code < $1.code }
+    for index in stride(from: 0, to: ordered.count, by: 2) {
+      try Task.checkCancellation()
+      try await withThrowingTaskGroup(of: PredictorEventLoad.self) { tasks in
+        for event in ordered[index..<min(index + 2, ordered.count)] {
+          tasks.addTask { try await self.loadPredictorEvent(event, year: year) }
+        }
+        for try await result in tasks {
+          if let collection = result.collection {
+            loaded.insert(result.code)
+            history.append(contentsOf: collection.games)
+            exclusions.merge(collection.exclusions, uniquingKeysWith: +)
+          }
+          if firstFailure == nil { firstFailure = result.failure }
+          missing += result.missingDetails
+        }
+      }
+    }
+    if loaded.isEmpty, let firstFailure { throw firstFailure }
+
+    let cutoff = Date.now
+    var averages = [Int: Double]()
+    for code in loaded.sorted() {
+      for row in cachedRankings(code, season: year, before: cutoff) {
+        if let team = row.teamNumber, (red + blue).contains(team), let average = row.qualAverage {
+          averages[team] = max(averages[team] ?? average, average)
+        }
+      }
+    }
+    return try await MatchPrediction.calculate(games: history,
+      request: .init(season: year, red: red, blue: blue, cutoff: cutoff, attendance: attendance),
+      listed: listings.count, loaded: loaded.count, missingDetails: missing,
+      exclusions: exclusions, averages: averages)
   }
+
+  func loadPredictorEvent(
+    _ event: FTCEvent, year: Int, qualificationsOnly: Bool = false
+  ) async throws -> PredictorEventLoad {
+    let code = event.code.uppercased()
+    let rows: ObservedResponse<FTCMatchResults>
+    do {
+      rows = try await observedMatches(code, season: year)
+    } catch {
+      try Task.checkCancellation()
+      return .init(code: code, collection: nil, missingDetails: 0, failure: error)
+    }
+    let tiedPlayoff = !qualificationsOnly && rows.value.matches.contains {
+      $0.level == .playoff && $0.complete && $0.scoreRedFinal == $0.scoreBlueFinal
+        && $0.redWins != true && $0.blueWins != true
+    }
+    let schedule = tiedPlayoff ? try? await observedSchedule(code, season: year, level: .playoff) : nil
+    try Task.checkCancellation()
+    let matches = qualificationsOnly ? rows.value.matches.filter { $0.level == .qualification } : rows.value.matches
+    let levels = Set(matches.filter(\.complete).compactMap(\.level))
+    let feeds = try await withThrowingTaskGroup(of: ObservedResponse<FTCScoreDetails>?.self) { tasks in
+      for level in levels {
+        tasks.addTask {
+          do { return try await self.observedScores(code, season: year, level: level) }
+          catch { try Task.checkCancellation(); return nil }
+        }
+      }
+      var feeds = [(FTCScoreDetails, Date?)]()
+      for try await feed in tasks {
+        if let feed, !feed.value.matchScores.isEmpty { feeds.append((feed.value, feed.observed)) }
+      }
+      return feeds
+    }
+    try Task.checkCancellation()
+    return .init(code: code,
+      collection: .collect(season: year, event: event, matches: matches,
+        observed: rows.observed, details: feeds, playoffSchedule: schedule.map { ($0.value, $0.observed) }),
+      missingDetails: levels.count - feeds.count, failure: nil, matches: rows.value.matches)
+  }
+}
+
+nonisolated struct PredictorEventLoad: Sendable {
+  let code: String
+  let collection: PredictorCollection?
+  let missingDetails: Int
+  let failure: Error?
+  var matches: [FTCMatch] = []
 }

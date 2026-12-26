@@ -138,6 +138,17 @@ nonisolated struct EventRatings: Sendable {
         return (profile, samples)
     }
 
+    // Cutoff-filtered qualification samples supplied in alliance-row order.
+    static func selectionSamples(
+        season: Int, lineups: [[Int]], own: [Double], opposing: [Double], components: [[String: Int]]
+    ) -> EventRatingSamples {
+        let fields = componentFields(season: season)
+        let keys: [RatingMetric] = [.opr, .dpr] + fields.map { .component($0.key) }
+        let points = fields.map { field in components.map { $0[field.key].map(Double.init) } }
+        return fit(team: nil, lineups: lineups, points: [own.map(Optional.some), opposing.map(Optional.some)] + points,
+                   keys: keys).1
+    }
+
     static func supportsComponents(season: Int) -> Bool {
         !componentFields(season: season).isEmpty
     }
