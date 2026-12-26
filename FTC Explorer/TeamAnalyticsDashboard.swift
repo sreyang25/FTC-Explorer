@@ -4,7 +4,7 @@ import SwiftUI
 struct TeamAnalyticsDashboard: View {
     let history: TeamSeason
     let team: Int
-    @Binding var eventCode: String?
+    let eventCode: String?
 
     var body: some View {
         if let entry = history.competitions.first(where: { !$0.matches.isEmpty }) ?? history.competitions.first {
@@ -27,7 +27,7 @@ struct TeamAnalyticsDashboard: View {
             } footer: {
                 Text("Reliability labels describe the sample coverage and numerical fit. Match-to-match performance can vary.")
             }
-            EventTrends(history: history, eventCode: $eventCode)
+            EventTrends(history: history)
             if !entry.matches.isEmpty {
                 MatchAnalysis(entry: entry, season: history.season, team: team)
             }
@@ -112,7 +112,6 @@ private struct ComponentBreakdown: View {
 
 private struct EventTrends: View {
     let history: TeamSeason
-    @Binding var eventCode: String?
     @State private var metric = EventTrendMetric.opr
     @State private var inspected: String?
 
@@ -164,12 +163,16 @@ private struct EventTrends: View {
                     } else {
                         Text("Unavailable · No qualification sample available").font(.caption)
                     }
-                    if eventCode == nil {
-                        Button("View this event") { eventCode = focus.event.code }.buttonStyle(.glass)
-                    }
                 }
             }
             .glassRow()
+
+            if let focus {
+                NavigationLink("View this event") {
+                    EventDetailView(event: focus.event, season: history.season)
+                }
+                .glassRow(interactive: true)
+            }
         }
     }
 }
