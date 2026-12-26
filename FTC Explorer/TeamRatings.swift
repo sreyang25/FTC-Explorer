@@ -202,7 +202,7 @@ nonisolated struct EventRatings: Sendable {
     }
 
     // Alliance points confirmed in FIRST qualification payloads. Keys are season-specific.
-    private static func componentFields(season: Int) -> [(key: String, label: String)] {
+    static func componentFields(season: Int) -> [(key: String, label: String)] {
         let totals = [("autoPoints", "Autonomous total"), ("teleopPoints", "TeleOp total")]
         switch season {
         case 2026: // BIOBUZZ

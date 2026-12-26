@@ -6,6 +6,7 @@ struct ContentView: View {
             Tab("Explore", systemImage: "safari") { ExploreView() }
             Tab("Rankings", systemImage: "list.number") { RankingsView() }
             Tab("Events", systemImage: "calendar") { EventsView() }
+            Tab("Predictor", systemImage: "chart.xyaxis.line") { MatchPredictorView() }
             Tab("Community", systemImage: "person.2") { CommunityView() }
             Tab("Profile", systemImage: "person.crop.circle") { ProfileView() }
         }

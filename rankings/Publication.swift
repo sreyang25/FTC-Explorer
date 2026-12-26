@@ -65,7 +65,7 @@ struct EventResult: Codable, Sendable {
                 if rows.last?.value != score.value { rank = index + 1 }
                 let percentile = metric == .np && sorted.count > 1
                     ? 100 * Double(sorted.count - rank + 1) / Double(sorted.count) : nil
-                rows.append(.init(rank: rank, team: score.team, value: score.value, matches: score.matches,
+                rows.append(.init(rank: rank, team: score.team, name: nil, value: score.value, matches: score.matches,
                                   observations: score.observations, event: leader.code, percentile: percentile))
             }
             return RankingPage(season: season, metric: metric, published: date.timeIntervalSince1970,

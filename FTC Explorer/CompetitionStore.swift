@@ -42,6 +42,13 @@ final class CompetitionStore {
     private let published = ResponseCache<RankingPage>()
     private let seasons = ResponseCache<[Int]>()
 
+    private let directory = ResponseCache<TeamPage>()
+    func teamPage(_ page: Int, season: Int?) async throws -> TeamPage {
+        try await directory.get("\(season ?? 0)/\(page)", seconds: 600) { [service] in
+            try await service.fetchTeams(page: page, season: season)
+        }
+    }
+
     func rankingSeasons() async throws -> [Int] {
         try await seasons.get("published", seconds: 300) { [service] in
             try await service.fetchRankingSeasons()

@@ -1,0 +1,437 @@
+Passed sparse, extensive, 1v1, draw, extreme-tail, season, future-result and OPR cutoff checks
+Eligible 58 of 58
+
+ 2025 STRICT dev/test starts 1763247218.973 1763253073.205
+split model N accuracy Brier logLoss scoreMAE marginMAE
+dev categories 5 0.500 0.500 0.699 — —
+dev classic 5 0.500 0.500 0.704 — —
+dev consistency 5 0.500 0.500 0.699 — —
+dev experience 5 0.500 0.500 0.699 — —
+dev forward 5 0.500 0.500 0.704 — —
+dev frequency+mean 5 0.333 0.667 1.099 — —
+dev margin 5 0.500 0.500 0.704 — —
+dev phases 5 0.500 0.500 0.699 — —
+dev temporal 5 0.500 0.500 0.704 — —
+dev/0-4 categories 5 0.500 0.500 0.699 — —
+dev/0-4 classic 5 0.500 0.500 0.704 — —
+dev/0-4 consistency 5 0.500 0.500 0.699 — —
+dev/0-4 experience 5 0.500 0.500 0.699 — —
+dev/0-4 forward 5 0.500 0.500 0.704 — —
+dev/0-4 frequency+mean 5 0.333 0.667 1.099 — —
+dev/0-4 margin 5 0.500 0.500 0.704 — —
+dev/0-4 phases 5 0.500 0.500 0.699 — —
+dev/0-4 temporal 5 0.500 0.500 0.704 — —
+dev/playoff categories 1 0.500 0.500 0.699 — —
+dev/playoff classic 1 0.500 0.500 0.704 — —
+dev/playoff consistency 1 0.500 0.500 0.699 — —
+dev/playoff experience 1 0.500 0.500 0.699 — —
+dev/playoff forward 1 0.500 0.500 0.704 — —
+dev/playoff frequency+mean 1 0.333 0.667 1.099 — —
+dev/playoff margin 1 0.500 0.500 0.704 — —
+dev/playoff phases 1 0.500 0.500 0.699 — —
+dev/playoff temporal 1 0.500 0.500 0.704 — —
+dev/qual categories 4 0.500 0.500 0.699 — —
+dev/qual classic 4 0.500 0.500 0.704 — —
+dev/qual consistency 4 0.500 0.500 0.699 — —
+dev/qual experience 4 0.500 0.500 0.699 — —
+dev/qual forward 4 0.500 0.500 0.704 — —
+dev/qual frequency+mean 4 0.333 0.667 1.099 — —
+dev/qual margin 4 0.500 0.500 0.704 — —
+dev/qual phases 4 0.500 0.500 0.699 — —
+dev/qual temporal 4 0.500 0.500 0.704 — —
+test categories 6 0.500 0.500 0.699 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.497/0.333 10:6/0.006/0.000 22:6/0.497/0.667
+test classic 6 0.500 0.500 0.704 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.494/0.333 10:6/0.011/0.000 22:6/0.494/0.667
+test consistency 6 0.500 0.500 0.699 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.497/0.333 10:6/0.006/0.000 22:6/0.497/0.667
+test experience 6 0.500 0.500 0.699 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.497/0.333 10:6/0.006/0.000 22:6/0.497/0.667
+test forward 6 0.500 0.500 0.704 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.494/0.333 10:6/0.011/0.000 22:6/0.494/0.667
+test frequency+mean 6 0.333 0.667 1.099 — —
+calibration (class/bin, N, predicted, observed) 1:6/0.333/0.333 11:6/0.333/0.000 21:6/0.333/0.667
+test margin 6 0.500 0.500 0.704 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.494/0.333 10:6/0.011/0.000 22:6/0.494/0.667
+test phases 6 0.500 0.500 0.699 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.497/0.333 10:6/0.006/0.000 22:6/0.497/0.667
+test temporal 6 0.500 0.500 0.704 — —
+calibration (class/bin, N, predicted, observed) 2:6/0.494/0.333 10:6/0.011/0.000 22:6/0.494/0.667
+test/0-4 categories 6 0.500 0.500 0.699 — —
+test/0-4 classic 6 0.500 0.500 0.704 — —
+test/0-4 consistency 6 0.500 0.500 0.699 — —
+test/0-4 experience 6 0.500 0.500 0.699 — —
+test/0-4 forward 6 0.500 0.500 0.704 — —
+test/0-4 frequency+mean 6 0.333 0.667 1.099 — —
+test/0-4 margin 6 0.500 0.500 0.704 — —
+test/0-4 phases 6 0.500 0.500 0.699 — —
+test/0-4 temporal 6 0.500 0.500 0.704 — —
+test/playoff categories 6 0.500 0.500 0.699 — —
+test/playoff classic 6 0.500 0.500 0.704 — —
+test/playoff consistency 6 0.500 0.500 0.699 — —
+test/playoff experience 6 0.500 0.500 0.699 — —
+test/playoff forward 6 0.500 0.500 0.704 — —
+test/playoff frequency+mean 6 0.333 0.667 1.099 — —
+test/playoff margin 6 0.500 0.500 0.704 — —
+test/playoff phases 6 0.500 0.500 0.699 — —
+test/playoff temporal 6 0.500 0.500 0.704 — —
+
+ 2025 POSTED-TIME SENSITIVITY dev/test starts 1763247218.973 1763253073.205
+split model N accuracy Brier logLoss scoreMAE marginMAE
+dev OPR 5 1.000 0.094 0.216 46.98 84.88
+dev categories 5 1.000 0.246 0.434 58.90 95.40
+dev classic 5 1.000 0.060 0.188 58.90 95.40
+dev consistency 5 1.000 0.248 0.436 58.90 95.40
+dev experience 5 1.000 0.247 0.434 58.90 95.40
+dev forward 5 1.000 0.060 0.188 58.90 95.40
+dev frequency+mean 5 0.400 0.563 0.809 73.07 130.60
+dev margin 5 1.000 0.200 0.381 58.90 95.40
+dev paired-categories 5 1.000 0.246 0.434 — —
+dev paired-classic 5 1.000 0.060 0.188 — —
+dev paired-consistency 5 1.000 0.248 0.436 — —
+dev paired-experience 5 1.000 0.247 0.434 — —
+dev paired-forward 5 1.000 0.060 0.188 — —
+dev paired-margin 5 1.000 0.200 0.381 — —
+dev paired-phases 5 1.000 0.246 0.434 — —
+dev paired-temporal 5 1.000 0.072 0.204 — —
+dev phases 5 1.000 0.246 0.434 58.90 95.40
+dev temporal 5 1.000 0.072 0.204 58.90 95.40
+dev/0-4 OPR 4 1.000 0.109 0.234 51.11 90.87
+dev/0-4 categories 4 1.000 0.255 0.443 55.62 83.25
+dev/0-4 classic 4 1.000 0.061 0.189 55.62 83.25
+dev/0-4 consistency 4 1.000 0.257 0.446 55.62 83.25
+dev/0-4 experience 4 1.000 0.254 0.442 55.62 83.25
+dev/0-4 forward 4 1.000 0.061 0.189 55.62 83.25
+dev/0-4 frequency+mean 4 0.250 0.589 0.837 71.71 124.00
+dev/0-4 margin 4 1.000 0.201 0.382 55.62 83.25
+dev/0-4 paired-categories 4 1.000 0.255 0.443 — —
+dev/0-4 paired-classic 4 1.000 0.061 0.189 — —
+dev/0-4 paired-consistency 4 1.000 0.257 0.446 — —
+dev/0-4 paired-experience 4 1.000 0.254 0.442 — —
+dev/0-4 paired-forward 4 1.000 0.061 0.189 — —
+dev/0-4 paired-margin 4 1.000 0.201 0.382 — —
+dev/0-4 paired-phases 4 1.000 0.255 0.443 — —
+dev/0-4 paired-temporal 4 1.000 0.051 0.172 — —
+dev/0-4 phases 4 1.000 0.255 0.443 55.62 83.25
+dev/0-4 temporal 4 1.000 0.051 0.172 55.62 83.25
+dev/5-14 OPR 1 1.000 0.035 0.144 30.47 60.94
+dev/5-14 categories 1 1.000 0.211 0.396 72.00 144.00
+dev/5-14 classic 1 1.000 0.056 0.186 72.00 144.00
+dev/5-14 consistency 1 1.000 0.209 0.393 72.00 144.00
+dev/5-14 experience 1 1.000 0.219 0.405 72.00 144.00
+dev/5-14 forward 1 1.000 0.056 0.186 72.00 144.00
+dev/5-14 frequency+mean 1 1.000 0.459 0.693 78.50 157.00
+dev/5-14 margin 1 1.000 0.193 0.377 72.00 144.00
+dev/5-14 paired-categories 1 1.000 0.211 0.396 — —
+dev/5-14 paired-classic 1 1.000 0.056 0.186 — —
+dev/5-14 paired-consistency 1 1.000 0.209 0.393 — —
+dev/5-14 paired-experience 1 1.000 0.219 0.405 — —
+dev/5-14 paired-forward 1 1.000 0.056 0.186 — —
+dev/5-14 paired-margin 1 1.000 0.193 0.377 — —
+dev/5-14 paired-phases 1 1.000 0.211 0.396 — —
+dev/5-14 paired-temporal 1 1.000 0.155 0.330 — —
+dev/5-14 phases 1 1.000 0.211 0.396 72.00 144.00
+dev/5-14 temporal 1 1.000 0.155 0.330 72.00 144.00
+dev/playoff OPR 1 1.000 0.035 0.144 30.47 60.94
+dev/playoff categories 1 1.000 0.211 0.396 72.00 144.00
+dev/playoff classic 1 1.000 0.056 0.186 72.00 144.00
+dev/playoff consistency 1 1.000 0.209 0.393 72.00 144.00
+dev/playoff experience 1 1.000 0.219 0.405 72.00 144.00
+dev/playoff forward 1 1.000 0.056 0.186 72.00 144.00
+dev/playoff frequency+mean 1 1.000 0.459 0.693 78.50 157.00
+dev/playoff margin 1 1.000 0.193 0.377 72.00 144.00
+dev/playoff paired-categories 1 1.000 0.211 0.396 — —
+dev/playoff paired-classic 1 1.000 0.056 0.186 — —
+dev/playoff paired-consistency 1 1.000 0.209 0.393 — —
+dev/playoff paired-experience 1 1.000 0.219 0.405 — —
+dev/playoff paired-forward 1 1.000 0.056 0.186 — —
+dev/playoff paired-margin 1 1.000 0.193 0.377 — —
+dev/playoff paired-phases 1 1.000 0.211 0.396 — —
+dev/playoff paired-temporal 1 1.000 0.155 0.330 — —
+dev/playoff phases 1 1.000 0.211 0.396 72.00 144.00
+dev/playoff temporal 1 1.000 0.155 0.330 72.00 144.00
+dev/qual OPR 4 1.000 0.109 0.234 51.11 90.87
+dev/qual categories 4 1.000 0.255 0.443 55.62 83.25
+dev/qual classic 4 1.000 0.061 0.189 55.62 83.25
+dev/qual consistency 4 1.000 0.257 0.446 55.62 83.25
+dev/qual experience 4 1.000 0.254 0.442 55.62 83.25
+dev/qual forward 4 1.000 0.061 0.189 55.62 83.25
+dev/qual frequency+mean 4 0.250 0.589 0.837 71.71 124.00
+dev/qual margin 4 1.000 0.201 0.382 55.62 83.25
+dev/qual paired-categories 4 1.000 0.255 0.443 — —
+dev/qual paired-classic 4 1.000 0.061 0.189 — —
+dev/qual paired-consistency 4 1.000 0.257 0.446 — —
+dev/qual paired-experience 4 1.000 0.254 0.442 — —
+dev/qual paired-forward 4 1.000 0.061 0.189 — —
+dev/qual paired-margin 4 1.000 0.201 0.382 — —
+dev/qual paired-phases 4 1.000 0.255 0.443 — —
+dev/qual paired-temporal 4 1.000 0.051 0.172 — —
+dev/qual phases 4 1.000 0.255 0.443 55.62 83.25
+dev/qual temporal 4 1.000 0.051 0.172 55.62 83.25
+test OPR 6 0.833 0.354 0.546 26.86 39.21
+calibration (class/bin, N, predicted, observed) 1:5/0.301/0.200 2:1/0.553/1.000 10:6/0.004/0.000 22:1/0.442/0.000 23:5/0.695/0.800
+test categories 6 0.833 0.423 0.619 44.08 38.17
+calibration (class/bin, N, predicted, observed) 1:4/0.368/0.250 2:2/0.514/0.500 10:6/0.004/0.000 22:2/0.482/0.500 23:4/0.628/0.750
+test classic 6 0.500 0.568 0.796 44.08 38.17
+calibration (class/bin, N, predicted, observed) 0:1/0.170/1.000 1:4/0.241/0.250 2:1/0.508/0.000 10:6/0.005/0.000 22:1/0.485/1.000 23:4/0.754/0.750 24:1/0.826/0.000
+test consistency 6 0.833 0.422 0.619 44.08 38.17
+calibration (class/bin, N, predicted, observed) 1:4/0.366/0.250 2:2/0.515/0.500 10:6/0.004/0.000 22:2/0.481/0.500 23:4/0.630/0.750
+test experience 6 0.833 0.425 0.621 44.08 38.17
+calibration (class/bin, N, predicted, observed) 1:4/0.366/0.250 2:2/0.523/0.500 10:6/0.004/0.000 22:2/0.473/0.500 23:4/0.630/0.750
+test forward 6 0.500 0.568 0.796 44.08 38.17
+calibration (class/bin, N, predicted, observed) 0:1/0.170/1.000 1:4/0.241/0.250 2:1/0.508/0.000 10:6/0.005/0.000 22:1/0.485/1.000 23:4/0.754/0.750 24:1/0.826/0.000
+test frequency+mean 6 0.667 0.489 0.720 64.68 44.33
+calibration (class/bin, N, predicted, observed) 2:6/0.425/0.333 10:6/0.039/0.000 22:6/0.536/0.667
+test margin 6 0.667 0.438 0.637 44.08 38.17
+calibration (class/bin, N, predicted, observed) 1:4/0.371/0.250 2:2/0.593/0.500 10:6/0.008/0.000 21:1/0.398/0.000 22:1/0.400/1.000 23:4/0.622/0.750
+test paired-categories 6 0.833 0.423 0.619 — —
+calibration (class/bin, N, predicted, observed) 1:4/0.368/0.250 2:2/0.514/0.500 10:6/0.004/0.000 22:2/0.482/0.500 23:4/0.628/0.750
+test paired-classic 6 0.500 0.568 0.796 — —
+calibration (class/bin, N, predicted, observed) 0:1/0.170/1.000 1:4/0.241/0.250 2:1/0.508/0.000 10:6/0.005/0.000 22:1/0.485/1.000 23:4/0.754/0.750 24:1/0.826/0.000
+test paired-consistency 6 0.833 0.422 0.619 — —
+calibration (class/bin, N, predicted, observed) 1:4/0.366/0.250 2:2/0.515/0.500 10:6/0.004/0.000 22:2/0.481/0.500 23:4/0.630/0.750
+test paired-experience 6 0.833 0.425 0.621 — —
+calibration (class/bin, N, predicted, observed) 1:4/0.366/0.250 2:2/0.523/0.500 10:6/0.004/0.000 22:2/0.473/0.500 23:4/0.630/0.750
+test paired-forward 6 0.500 0.568 0.796 — —
+calibration (class/bin, N, predicted, observed) 0:1/0.170/1.000 1:4/0.241/0.250 2:1/0.508/0.000 10:6/0.005/0.000 22:1/0.485/1.000 23:4/0.754/0.750 24:1/0.826/0.000
+test paired-margin 6 0.667 0.438 0.637 — —
+calibration (class/bin, N, predicted, observed) 1:4/0.371/0.250 2:2/0.593/0.500 10:6/0.008/0.000 21:1/0.398/0.000 22:1/0.400/1.000 23:4/0.622/0.750
+test paired-phases 6 0.833 0.423 0.619 — —
+calibration (class/bin, N, predicted, observed) 1:4/0.368/0.250 2:2/0.514/0.500 10:6/0.004/0.000 22:2/0.482/0.500 23:4/0.628/0.750
+test paired-temporal 6 0.667 0.582 0.834 — —
+calibration (class/bin, N, predicted, observed) 0:2/0.168/1.000 1:4/0.292/0.000 10:6/0.005/0.000 22:1/0.597/1.000 23:3/0.737/1.000 24:2/0.828/0.000
+test phases 6 0.833 0.423 0.619 44.08 38.17
+calibration (class/bin, N, predicted, observed) 1:4/0.368/0.250 2:2/0.514/0.500 10:6/0.004/0.000 22:2/0.482/0.500 23:4/0.628/0.750
+test temporal 6 0.667 0.582 0.834 44.08 38.17
+calibration (class/bin, N, predicted, observed) 0:2/0.168/1.000 1:4/0.292/0.000 10:6/0.005/0.000 22:1/0.597/1.000 23:3/0.737/1.000 24:2/0.828/0.000
+test/5-14 OPR 6 0.833 0.354 0.546 26.86 39.21
+test/5-14 categories 6 0.833 0.423 0.619 44.08 38.17
+test/5-14 classic 6 0.500 0.568 0.796 44.08 38.17
+test/5-14 consistency 6 0.833 0.422 0.619 44.08 38.17
+test/5-14 experience 6 0.833 0.425 0.621 44.08 38.17
+test/5-14 forward 6 0.500 0.568 0.796 44.08 38.17
+test/5-14 frequency+mean 6 0.667 0.489 0.720 64.68 44.33
+test/5-14 margin 6 0.667 0.438 0.637 44.08 38.17
+test/5-14 paired-categories 6 0.833 0.423 0.619 — —
+test/5-14 paired-classic 6 0.500 0.568 0.796 — —
+test/5-14 paired-consistency 6 0.833 0.422 0.619 — —
+test/5-14 paired-experience 6 0.833 0.425 0.621 — —
+test/5-14 paired-forward 6 0.500 0.568 0.796 — —
+test/5-14 paired-margin 6 0.667 0.438 0.637 — —
+test/5-14 paired-phases 6 0.833 0.423 0.619 — —
+test/5-14 paired-temporal 6 0.667 0.582 0.834 — —
+test/5-14 phases 6 0.833 0.423 0.619 44.08 38.17
+test/5-14 temporal 6 0.667 0.582 0.834 44.08 38.17
+test/playoff OPR 6 0.833 0.354 0.546 26.86 39.21
+test/playoff categories 6 0.833 0.423 0.619 44.08 38.17
+test/playoff classic 6 0.500 0.568 0.796 44.08 38.17
+test/playoff consistency 6 0.833 0.422 0.619 44.08 38.17
+test/playoff experience 6 0.833 0.425 0.621 44.08 38.17
+test/playoff forward 6 0.500 0.568 0.796 44.08 38.17
+test/playoff frequency+mean 6 0.667 0.489 0.720 64.68 44.33
+test/playoff margin 6 0.667 0.438 0.637 44.08 38.17
+test/playoff paired-categories 6 0.833 0.423 0.619 — —
+test/playoff paired-classic 6 0.500 0.568 0.796 — —
+test/playoff paired-consistency 6 0.833 0.422 0.619 — —
+test/playoff paired-experience 6 0.833 0.425 0.621 — —
+test/playoff paired-forward 6 0.500 0.568 0.796 — —
+test/playoff paired-margin 6 0.667 0.438 0.637 — —
+test/playoff paired-phases 6 0.833 0.423 0.619 — —
+test/playoff paired-temporal 6 0.667 0.582 0.834 — —
+test/playoff phases 6 0.833 0.423 0.619 44.08 38.17
+test/playoff temporal 6 0.667 0.582 0.834 44.08 38.17
+
+ 2026 STRICT dev/test starts 1795302064.553 1795306670.737
+split model N accuracy Brier logLoss scoreMAE marginMAE
+dev categories 6 0.500 0.500 0.699 — —
+dev classic 6 0.500 0.500 0.704 — —
+dev consistency 6 0.500 0.500 0.699 — —
+dev experience 6 0.500 0.500 0.699 — —
+dev forward 6 0.500 0.500 0.704 — —
+dev frequency+mean 6 0.333 0.667 1.099 — —
+dev margin 6 0.500 0.500 0.704 — —
+dev phases 6 0.500 0.500 0.699 — —
+dev temporal 6 0.500 0.500 0.704 — —
+dev/0-4 categories 6 0.500 0.500 0.699 — —
+dev/0-4 classic 6 0.500 0.500 0.704 — —
+dev/0-4 consistency 6 0.500 0.500 0.699 — —
+dev/0-4 experience 6 0.500 0.500 0.699 — —
+dev/0-4 forward 6 0.500 0.500 0.704 — —
+dev/0-4 frequency+mean 6 0.333 0.667 1.099 — —
+dev/0-4 margin 6 0.500 0.500 0.704 — —
+dev/0-4 phases 6 0.500 0.500 0.699 — —
+dev/0-4 temporal 6 0.500 0.500 0.704 — —
+dev/qual categories 6 0.500 0.500 0.699 — —
+dev/qual classic 6 0.500 0.500 0.704 — —
+dev/qual consistency 6 0.500 0.500 0.699 — —
+dev/qual experience 6 0.500 0.500 0.699 — —
+dev/qual forward 6 0.500 0.500 0.704 — —
+dev/qual frequency+mean 6 0.333 0.667 1.099 — —
+dev/qual margin 6 0.500 0.500 0.704 — —
+dev/qual phases 6 0.500 0.500 0.699 — —
+dev/qual temporal 6 0.500 0.500 0.704 — —
+test categories 7 0.429 0.640 1.339 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.497/0.286 10:7/0.006/0.143 22:7/0.497/0.571
+test classic 7 0.429 0.638 1.246 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.494/0.286 10:7/0.011/0.143 22:7/0.494/0.571
+test consistency 7 0.429 0.640 1.339 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.497/0.286 10:7/0.006/0.143 22:7/0.497/0.571
+test experience 7 0.429 0.640 1.339 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.497/0.286 10:7/0.006/0.143 22:7/0.497/0.571
+test forward 7 0.429 0.638 1.246 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.494/0.286 10:7/0.011/0.143 22:7/0.494/0.571
+test frequency+mean 7 0.333 0.667 1.099 — —
+calibration (class/bin, N, predicted, observed) 1:7/0.333/0.286 11:7/0.333/0.143 21:7/0.333/0.571
+test margin 7 0.429 0.638 1.246 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.494/0.286 10:7/0.011/0.143 22:7/0.494/0.571
+test phases 7 0.429 0.640 1.339 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.497/0.286 10:7/0.006/0.143 22:7/0.497/0.571
+test temporal 7 0.429 0.638 1.246 — —
+calibration (class/bin, N, predicted, observed) 2:7/0.494/0.286 10:7/0.011/0.143 22:7/0.494/0.571
+test/0-4 categories 7 0.429 0.640 1.339 — —
+test/0-4 classic 7 0.429 0.638 1.246 — —
+test/0-4 consistency 7 0.429 0.640 1.339 — —
+test/0-4 experience 7 0.429 0.640 1.339 — —
+test/0-4 forward 7 0.429 0.638 1.246 — —
+test/0-4 frequency+mean 7 0.333 0.667 1.099 — —
+test/0-4 margin 7 0.429 0.638 1.246 — —
+test/0-4 phases 7 0.429 0.640 1.339 — —
+test/0-4 temporal 7 0.429 0.638 1.246 — —
+test/playoff categories 7 0.429 0.640 1.339 — —
+test/playoff classic 7 0.429 0.638 1.246 — —
+test/playoff consistency 7 0.429 0.640 1.339 — —
+test/playoff experience 7 0.429 0.640 1.339 — —
+test/playoff forward 7 0.429 0.638 1.246 — —
+test/playoff frequency+mean 7 0.333 0.667 1.099 — —
+test/playoff margin 7 0.429 0.638 1.246 — —
+test/playoff phases 7 0.429 0.640 1.339 — —
+test/playoff temporal 7 0.429 0.638 1.246 — —
+
+ 2026 POSTED-TIME SENSITIVITY dev/test starts 1795302064.553 1795306670.737
+split model N accuracy Brier logLoss scoreMAE marginMAE
+dev OPR 6 0.833 0.236 0.379 19.32 26.28
+dev categories 6 0.667 0.398 0.592 16.42 30.17
+dev classic 6 0.833 0.316 0.483 16.42 30.17
+dev consistency 6 0.667 0.396 0.590 16.42 30.17
+dev experience 6 0.667 0.396 0.590 16.42 30.17
+dev forward 6 0.833 0.316 0.483 16.42 30.17
+dev frequency+mean 6 0.250 0.524 0.757 21.23 33.67
+dev margin 6 0.667 0.387 0.579 16.42 30.17
+dev paired-categories 6 0.667 0.398 0.592 — —
+dev paired-classic 6 0.833 0.316 0.483 — —
+dev paired-consistency 6 0.667 0.396 0.590 — —
+dev paired-experience 6 0.667 0.396 0.590 — —
+dev paired-forward 6 0.833 0.316 0.483 — —
+dev paired-margin 6 0.667 0.387 0.579 — —
+dev paired-phases 6 0.667 0.398 0.592 — —
+dev paired-temporal 6 0.833 0.223 0.368 — —
+dev phases 6 0.667 0.398 0.592 16.42 30.17
+dev temporal 6 0.833 0.223 0.368 16.42 30.17
+dev/0-4 OPR 6 0.833 0.236 0.379 19.32 26.28
+dev/0-4 categories 6 0.667 0.398 0.592 16.42 30.17
+dev/0-4 classic 6 0.833 0.316 0.483 16.42 30.17
+dev/0-4 consistency 6 0.667 0.396 0.590 16.42 30.17
+dev/0-4 experience 6 0.667 0.396 0.590 16.42 30.17
+dev/0-4 forward 6 0.833 0.316 0.483 16.42 30.17
+dev/0-4 frequency+mean 6 0.250 0.524 0.757 21.23 33.67
+dev/0-4 margin 6 0.667 0.387 0.579 16.42 30.17
+dev/0-4 paired-categories 6 0.667 0.398 0.592 — —
+dev/0-4 paired-classic 6 0.833 0.316 0.483 — —
+dev/0-4 paired-consistency 6 0.667 0.396 0.590 — —
+dev/0-4 paired-experience 6 0.667 0.396 0.590 — —
+dev/0-4 paired-forward 6 0.833 0.316 0.483 — —
+dev/0-4 paired-margin 6 0.667 0.387 0.579 — —
+dev/0-4 paired-phases 6 0.667 0.398 0.592 — —
+dev/0-4 paired-temporal 6 0.833 0.223 0.368 — —
+dev/0-4 phases 6 0.667 0.398 0.592 16.42 30.17
+dev/0-4 temporal 6 0.833 0.223 0.368 16.42 30.17
+dev/qual OPR 6 0.833 0.236 0.379 19.32 26.28
+dev/qual categories 6 0.667 0.398 0.592 16.42 30.17
+dev/qual classic 6 0.833 0.316 0.483 16.42 30.17
+dev/qual consistency 6 0.667 0.396 0.590 16.42 30.17
+dev/qual experience 6 0.667 0.396 0.590 16.42 30.17
+dev/qual forward 6 0.833 0.316 0.483 16.42 30.17
+dev/qual frequency+mean 6 0.250 0.524 0.757 21.23 33.67
+dev/qual margin 6 0.667 0.387 0.579 16.42 30.17
+dev/qual paired-categories 6 0.667 0.398 0.592 — —
+dev/qual paired-classic 6 0.833 0.316 0.483 — —
+dev/qual paired-consistency 6 0.667 0.396 0.590 — —
+dev/qual paired-experience 6 0.667 0.396 0.590 — —
+dev/qual paired-forward 6 0.833 0.316 0.483 — —
+dev/qual paired-margin 6 0.667 0.387 0.579 — —
+dev/qual paired-phases 6 0.667 0.398 0.592 — —
+dev/qual paired-temporal 6 0.833 0.223 0.368 — —
+dev/qual phases 6 0.667 0.398 0.592 16.42 30.17
+dev/qual temporal 6 0.833 0.223 0.368 16.42 30.17
+test OPR 7 0.714 0.407 0.973 27.90 44.17
+calibration (class/bin, N, predicted, observed) 0:2/0.111/0.000 1:4/0.290/0.250 4:1/0.895/1.000 10:7/0.007/0.143 20:1/0.100/0.000 23:4/0.700/0.500 24:2/0.884/1.000
+test categories 7 0.714 0.549 1.217 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:2/0.360/0.000 2:4/0.529/0.500 3:1/0.607/0.000 10:7/0.007/0.143 21:2/0.393/0.500 22:3/0.485/0.333 23:2/0.632/1.000
+test classic 7 0.714 0.427 1.115 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:5/0.283/0.000 2:1/0.488/1.000 3:1/0.764/1.000 10:7/0.007/0.143 21:1/0.232/0.000 22:2/0.552/0.500 23:4/0.737/0.750
+test consistency 7 0.714 0.547 1.225 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:2/0.361/0.000 2:4/0.528/0.500 3:1/0.601/0.000 10:7/0.007/0.143 21:1/0.393/0.000 22:4/0.465/0.500 23:2/0.632/1.000
+test experience 7 0.714 0.553 1.226 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:3/0.372/0.000 2:1/0.523/1.000 3:3/0.613/0.333 10:7/0.007/0.143 21:3/0.380/0.333 22:2/0.534/0.500 23:2/0.632/1.000
+test forward 7 0.714 0.427 1.115 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:5/0.283/0.000 2:1/0.488/1.000 3:1/0.764/1.000 10:7/0.007/0.143 21:1/0.232/0.000 22:2/0.552/0.500 23:4/0.737/0.750
+test frequency+mean 7 0.571 0.630 1.124 46.89 47.57
+calibration (class/bin, N, predicted, observed) 2:7/0.452/0.286 10:7/0.037/0.143 22:7/0.511/0.571
+test margin 7 0.714 0.542 1.218 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:3/0.349/0.000 2:1/0.510/1.000 3:3/0.649/0.333 10:7/0.009/0.143 21:3/0.340/0.333 22:1/0.483/0.000 23:3/0.645/1.000
+test paired-categories 7 0.714 0.549 1.217 — —
+calibration (class/bin, N, predicted, observed) 1:2/0.360/0.000 2:4/0.529/0.500 3:1/0.607/0.000 10:7/0.007/0.143 21:2/0.393/0.500 22:3/0.485/0.333 23:2/0.632/1.000
+test paired-classic 7 0.714 0.427 1.115 — —
+calibration (class/bin, N, predicted, observed) 1:5/0.283/0.000 2:1/0.488/1.000 3:1/0.764/1.000 10:7/0.007/0.143 21:1/0.232/0.000 22:2/0.552/0.500 23:4/0.737/0.750
+test paired-consistency 7 0.714 0.547 1.225 — —
+calibration (class/bin, N, predicted, observed) 1:2/0.361/0.000 2:4/0.528/0.500 3:1/0.601/0.000 10:7/0.007/0.143 21:1/0.393/0.000 22:4/0.465/0.500 23:2/0.632/1.000
+test paired-experience 7 0.714 0.553 1.226 — —
+calibration (class/bin, N, predicted, observed) 1:3/0.372/0.000 2:1/0.523/1.000 3:3/0.613/0.333 10:7/0.007/0.143 21:3/0.380/0.333 22:2/0.534/0.500 23:2/0.632/1.000
+test paired-forward 7 0.714 0.427 1.115 — —
+calibration (class/bin, N, predicted, observed) 1:5/0.283/0.000 2:1/0.488/1.000 3:1/0.764/1.000 10:7/0.007/0.143 21:1/0.232/0.000 22:2/0.552/0.500 23:4/0.737/0.750
+test paired-margin 7 0.714 0.542 1.218 — —
+calibration (class/bin, N, predicted, observed) 1:3/0.349/0.000 2:1/0.510/1.000 3:3/0.649/0.333 10:7/0.009/0.143 21:3/0.340/0.333 22:1/0.483/0.000 23:3/0.645/1.000
+test paired-phases 7 0.714 0.549 1.217 — —
+calibration (class/bin, N, predicted, observed) 1:2/0.360/0.000 2:4/0.529/0.500 3:1/0.607/0.000 10:7/0.007/0.143 21:2/0.393/0.500 22:3/0.485/0.333 23:2/0.632/1.000
+test paired-temporal 7 0.714 0.420 1.105 — —
+calibration (class/bin, N, predicted, observed) 1:5/0.271/0.000 2:1/0.464/1.000 4:1/0.819/1.000 10:7/0.007/0.143 20:1/0.177/0.000 22:1/0.530/0.000 23:5/0.721/0.800
+test phases 7 0.714 0.549 1.217 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:2/0.360/0.000 2:4/0.529/0.500 3:1/0.607/0.000 10:7/0.007/0.143 21:2/0.393/0.500 22:3/0.485/0.333 23:2/0.632/1.000
+test temporal 7 0.714 0.420 1.105 35.29 45.43
+calibration (class/bin, N, predicted, observed) 1:5/0.271/0.000 2:1/0.464/1.000 4:1/0.819/1.000 10:7/0.007/0.143 20:1/0.177/0.000 22:1/0.530/0.000 23:5/0.721/0.800
+test/5-14 OPR 7 0.714 0.407 0.973 27.90 44.17
+test/5-14 categories 7 0.714 0.549 1.217 35.29 45.43
+test/5-14 classic 7 0.714 0.427 1.115 35.29 45.43
+test/5-14 consistency 7 0.714 0.547 1.225 35.29 45.43
+test/5-14 experience 7 0.714 0.553 1.226 35.29 45.43
+test/5-14 forward 7 0.714 0.427 1.115 35.29 45.43
+test/5-14 frequency+mean 7 0.571 0.630 1.124 46.89 47.57
+test/5-14 margin 7 0.714 0.542 1.218 35.29 45.43
+test/5-14 paired-categories 7 0.714 0.549 1.217 — —
+test/5-14 paired-classic 7 0.714 0.427 1.115 — —
+test/5-14 paired-consistency 7 0.714 0.547 1.225 — —
+test/5-14 paired-experience 7 0.714 0.553 1.226 — —
+test/5-14 paired-forward 7 0.714 0.427 1.115 — —
+test/5-14 paired-margin 7 0.714 0.542 1.218 — —
+test/5-14 paired-phases 7 0.714 0.549 1.217 — —
+test/5-14 paired-temporal 7 0.714 0.420 1.105 — —
+test/5-14 phases 7 0.714 0.549 1.217 35.29 45.43
+test/5-14 temporal 7 0.714 0.420 1.105 35.29 45.43
+test/playoff OPR 7 0.714 0.407 0.973 27.90 44.17
+test/playoff categories 7 0.714 0.549 1.217 35.29 45.43
+test/playoff classic 7 0.714 0.427 1.115 35.29 45.43
+test/playoff consistency 7 0.714 0.547 1.225 35.29 45.43
+test/playoff experience 7 0.714 0.553 1.226 35.29 45.43
+test/playoff forward 7 0.714 0.427 1.115 35.29 45.43
+test/playoff frequency+mean 7 0.571 0.630 1.124 46.89 47.57
+test/playoff margin 7 0.714 0.542 1.218 35.29 45.43
+test/playoff paired-categories 7 0.714 0.549 1.217 — —
+test/playoff paired-classic 7 0.714 0.427 1.115 — —
+test/playoff paired-consistency 7 0.714 0.547 1.225 — —
+test/playoff paired-experience 7 0.714 0.553 1.226 — —
+test/playoff paired-forward 7 0.714 0.427 1.115 — —
+test/playoff paired-margin 7 0.714 0.542 1.218 — —
+test/playoff paired-phases 7 0.714 0.549 1.217 — —
+test/playoff paired-temporal 7 0.714 0.420 1.105 — —
+test/playoff phases 7 0.714 0.549 1.217 35.29 45.43
+test/playoff temporal 7 0.714 0.420 1.105 35.29 45.43
