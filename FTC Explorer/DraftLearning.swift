@@ -33,6 +33,25 @@ nonisolated struct DraftLearning {
     struct Sample: Codable, Sendable {
         let code, start, end: String
         let turns: [Turn]
+        let labelSource: LabelSource
+
+        enum LabelSource: String, Codable, CaseIterable, Sendable { case invitation, acceptedAlliance }
+
+        init(code: String, start: String, end: String, turns: [Turn],
+             labelSource: LabelSource = .invitation) {
+            self.code = code; self.start = start; self.end = end; self.turns = turns
+            self.labelSource = labelSource
+        }
+
+        private enum CodingKeys: String, CodingKey { case code, start, end, turns, labelSource }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            code = try values.decode(String.self, forKey: .code)
+            start = try values.decode(String.self, forKey: .start)
+            end = try values.decode(String.self, forKey: .end)
+            turns = try values.decode([Turn].self, forKey: .turns)
+            labelSource = try values.decodeIfPresent(LabelSource.self, forKey: .labelSource) ?? .invitation
+        }
     }
 
     struct Metrics: Codable, Sendable {
@@ -91,7 +110,8 @@ nonisolated struct DraftLearning {
                   }) else { return nil }
             let choices = sample.turns.filter { $0.options.count > 1 }
             guard !choices.isEmpty else { return nil }
-            return Sample(code: sample.code, start: sample.start, end: sample.end, turns: choices)
+            return Sample(code: sample.code, start: sample.start, end: sample.end, turns: choices,
+                          labelSource: sample.labelSource)
         }.sorted { ($0.start, $0.code) < ($1.start, $1.code) }
     }
 

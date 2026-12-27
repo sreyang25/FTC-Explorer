@@ -172,10 +172,11 @@ enum StrategyChecks {
         verify((strongFit?.lowerBound ?? 0) > (strongIndividual?.upperBound ?? 1),
             "A lower individual rating with better alliance fit can improve conditional advancement")
         let awards = try JSONDecoder().decode(FTCAwards.self, from: Data(#"""
-        {"awards":[{"name":"Inspire Award 2nd Place","teamNumber":9614},{"name":"Reach Award","teamNumber":7641},
-        {"name":"Design Award","person":"Individual","teamNumber":7641},{"name":"Winning Alliance - Captain","teamNumber":12635}]}
+        {"awards":[{"name":"Inspire Award 2nd Place","teamNumber":9614},{"name":"Reach Award","teamNumber":7641,"fullTeamName":"Botics, Inc."},
+        {"name":"Design Award","person":"Individual","teamNumber":7641},{"name":"Winning Alliance - Captain","teamNumber":12635},{"teamNumber":1234}]}
         """#.utf8)).awards ?? []
-        verify(awards.count == 4 && awards[0].place == 2 && awards[0].judged == .inspire && awards[1].judged == .reach
+        verify(awards.count == 5 && awards[0].place == 2 && awards[0].judged == .inspire && awards[1].judged == .reach
+            && awards[1].teamName == "Botics, Inc." && awards[4].name == "Award"
             && awards[2].judged == nil && awards[3].group == .alliance, "FIRST awards separate people, judged placements and alliances")
         verify([8, 20, 21, 41].map { rules.awardPool(field: $0).count } == [4,9,11,17], "Required Table 6-1 awards by field")
         var provisional = profiles[0]

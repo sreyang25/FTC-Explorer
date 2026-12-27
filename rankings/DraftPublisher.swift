@@ -71,15 +71,15 @@ extension Server {
             } catch PublicationError.http(404, _) { return nil }
         }
         let log = try await feed("allianceSelection")?.selections ?? []
-        guard !log.isEmpty else {
-            print("\(code) · missing invitation log")
-            return result(nil)
-        }
         let alliances: [[String: FTCScoreValue]]?
         do { alliances = try await feed("alliances")?.alliances }
         catch PublicationError.http(400, _) {
             // Older deployments provide only the detailed selections endpoint.
             alliances = nil
+        }
+        guard !log.isEmpty || !(alliances ?? []).isEmpty else {
+            print("\(code) · excluded · missing invitation log and official alliances")
+            return result(nil)
         }
         let standings: FTCEventRankings
         do { standings = try await read(prefix + "rankings") }
@@ -120,19 +120,28 @@ extension Server {
         day.dateFormat = "yyyy-MM-dd"
         let parents = Set(list.events.compactMap { $0.divisionCode?.uppercased() })
         let grouped = Dictionary(grouping: list.events) { $0.code.uppercased() }
-        let events = grouped.compactMap { code, items -> FTCEvent? in
-            guard items.count == 1, let event = items.first, !parents.contains(code),
-                  (event.divisionCode ?? "").isEmpty, DraftFeatures.level(event) != nil,
-                  code.range(of: #"\A[A-Z0-9]{3,32}\z"#, options: .regularExpression) != nil,
-                  let start = event.dateStart else { return nil }
+        var exclusions = [String: Int]()
+        func exclude(_ reason: String) { exclusions[reason, default: 0] += 1 }
+        var events = [FTCEvent]()
+        for code in grouped.keys.sorted() {
+            guard let items = grouped[code] else { continue }
+            guard items.count == 1, let event = items.first else { exclude("duplicate event listing"); continue }
+            guard !parents.contains(code) else { exclude("parent event with division listings"); continue }
+            guard DraftFeatures.level(event) != nil else { exclude("unsupported event level"); continue }
+            guard code.range(of: #"\A[A-Z0-9]{3,32}\z"#, options: .regularExpression) != nil else {
+                exclude("invalid event code"); continue
+            }
+            guard let start = event.dateStart else { exclude("missing start date"); continue }
             // Unknown time zone: wait until the latest plausible local day has ended.
             day.timeZone = event.timezone.flatMap(TimeZone.init(identifier:)) ?? TimeZone(secondsFromGMT: -12 * 3600)
             let end = String((event.dateEnd ?? start).prefix(10))
-            guard day.date(from: end) != nil, end < day.string(from: now) else { return nil }
-            return event
-        }.sorted { $0.code < $1.code }
+            guard day.date(from: end) != nil else { exclude("invalid end date"); continue }
+            guard end < day.string(from: now) else { exclude("not completed"); continue }
+            events.append(event)
+        }
         let due = events.filter { force || checkpoints[$0.code.uppercased()]?.needsRefresh($0, now: now) != false }
-        print("Season \(season) · refreshing \(due.count) of \(events.count) completed tournaments")
+        print("Season \(season) · events found \(list.events.count) · completed event candidates \(events.count) · refreshing \(due.count)")
+        for reason in exclusions.keys.sorted() { print("Season \(season) · excluded \(exclusions[reason]!) · \(reason)") }
         var failures = [String]()
         for index in stride(from: 0, to: due.count, by: 10) {
             var updates = [DraftCheckpoint]()
@@ -162,6 +171,10 @@ extension Server {
             cohorts[Cohort(level: checkpoint.level, captains: count), default: []].append(sample)
         }
         print("Season \(season) · \(cohorts.values.reduce(0) { $0 + $1.count }) usable drafts")
+        let samples = cohorts.values.flatMap { $0 }
+        for source in DraftLearning.Sample.LabelSource.allCases {
+            print("Season \(season) · included \(samples.filter { $0.labelSource == source }.count) · \(source.rawValue) labels")
+        }
         return cohorts
     }
 

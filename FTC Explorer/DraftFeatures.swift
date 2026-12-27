@@ -19,7 +19,6 @@ nonisolated struct DraftFeatures: Sendable {
     }
 
     static func level(_ event: FTCEvent) -> String? {
-        guard (event.divisionCode ?? "").isEmpty else { return nil }
         switch AdvancementRules.EventLevel(event.typeName) {
         case .entry: return "entry"
         case .superQualifier: return "superQualifier"
@@ -106,6 +105,21 @@ nonisolated struct DraftFeatures: Sendable {
         return results.sorted { $0.number < $1.number }
     }
 
+    private static func acceptedTurns(ranked: [Int], captains: Int,
+                                      lineups: [AllianceDraft.Lineup]) -> [Invitation]? {
+        guard lineups.count == captains else { return nil }
+        var selected = Set<Int>(), turns = [Invitation]()
+        for lineup in lineups.sorted(by: { $0.number < $1.number }) {
+            let lead = lineup.lead
+            guard let partner = lineup.partner else { return nil }
+            let available = ranked.filter { $0 != lead && !selected.contains($0) }
+            guard available.contains(partner) else { return nil }
+            turns.append(.init(lead: lead, available: available, invited: partner, declined: false))
+            selected.insert(partner)
+        }
+        return turns
+    }
+
     enum Action { case accept, decline, unavailable, captain }
     static func action(_ row: Row) -> Action? {
         if case .text(let result) = row["result"] {
@@ -178,11 +192,11 @@ nonisolated struct DraftFeatures: Sendable {
         let played = rankings.filter { ($0.matchesPlayed ?? 0) > 0 }.sorted { ($0.rank ?? 0) < ($1.rank ?? 0) }
         let teams = played.compactMap(\.teamNumber)
         guard let count = captainCount(season: season, field: teams.count),
-              teams.count == played.count, played.compactMap(\.rank) == Array(1...teams.count),
-              let trace = replay(ranked: teams, captains: count, selections: selections) else { return nil }
-        if let alliances, !alliances.isEmpty {
-            guard official(alliances, captains: count, participants: Set(teams)) == trace.lineups else { return nil }
-        }
+              teams.count == played.count, played.compactMap(\.rank) == Array(1...teams.count) else { return nil }
+        let finalLineups = alliances.flatMap { $0.isEmpty ? nil : official($0, captains: count, participants: Set(teams)) }
+        let trace = selections.isEmpty ? nil : replay(ranked: teams, captains: count, selections: selections)
+        if let finalLineups, let trace, finalLineups != trace.lineups { return nil }
+        guard let choices = trace?.invitations ?? finalLineups.flatMap({ acceptedTurns(ranked: teams, captains: count, lineups: $0) }) else { return nil }
         let quals = matches.filter { $0.level == .qualification }
         let games = quals.compactMap(PlayedQualification.init)
         guard games.count == quals.count, Set(games.map(\.number)).count == games.count else { return nil }
@@ -196,11 +210,12 @@ nonisolated struct DraftFeatures: Sendable {
             matches: quals, breakdown: breakdown)
         guard let profile = Self(teams: teams, ratings: ratings, scores: scores) else { return nil }
         let ranks = Dictionary(uniqueKeysWithValues: zip(teams, 1...teams.count))
-        let turns = trace.invitations.map { invitation in
+        let turns = choices.map { invitation in
             DraftLearning.Turn(options: invitation.available.map {
                 profile.vector(lead: invitation.lead, candidate: $0, rank: ranks[$0]!)
             }, chosen: invitation.available.firstIndex(of: invitation.invited)!)
         }
-        return .init(code: event.code.uppercased(), start: String(date.prefix(10)), end: String(end.prefix(10)), turns: turns)
+        return .init(code: event.code.uppercased(), start: String(date.prefix(10)), end: String(end.prefix(10)),
+            turns: turns, labelSource: trace == nil ? .acceptedAlliance : .invitation)
     }
 }

@@ -44,6 +44,11 @@ enum FeatureChecks {
         guard let complete = await sample(matches, official, details),
               let quals = await sample(matches.filter { $0.level == .qualification }, official, details),
               let sparse = await sample(matches, official, nil) else { fatalError("Expected full San Jose draft") }
+        guard let acceptedOnly = await DraftFeatures.sample(event: event, season: 2026, matches: matches,
+            breakdown: details, rankings: rows, selections: [], alliances: official) else {
+            fatalError("Official final alliances should provide accepted-partner labels without invitation logs")
+        }
+        precondition(acceptedOnly.labelSource == .acceptedAlliance && acceptedOnly.turns.count == 4)
         let badFeed = await sample(matches, Array(official.prefix(3)), details)
         let partial = await sample(Array(matches.dropFirst()), official, details)
         precondition(badFeed == nil && partial == nil)

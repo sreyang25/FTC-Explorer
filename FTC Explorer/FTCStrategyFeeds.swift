@@ -121,6 +121,19 @@ nonisolated struct FTCAward: Decodable, Sendable, Hashable {
     let person: String?
     let teamName: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case name, teamNumber, person, teamName, fullTeamName
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? "Award"
+        teamNumber = try values.decodeIfPresent(Int.self, forKey: .teamNumber)
+        person = try values.decodeIfPresent(String.self, forKey: .person)
+        teamName = try values.decodeIfPresent(String.self, forKey: .teamName)
+            ?? values.decodeIfPresent(String.self, forKey: .fullTeamName)
+    }
+
     var judged: AdvancementRules.Award? {
         guard person?.isEmpty != false else { return nil }
         let key = name.lowercased().filter(\.isLetter)

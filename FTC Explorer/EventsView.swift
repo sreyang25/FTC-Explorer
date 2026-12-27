@@ -288,10 +288,13 @@ struct EventDetailView: View {
     private var teamSearchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField("Sort by team name or number", text: $matchTeamSearch)
+            TextField("Find matches by team name or number", text: $matchTeamSearch)
                 .focused($isTeamSearchFocused)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
+                .onChange(of: matchTeamSearch) {
+                    if !teamQuery.isEmpty { selectedMatchTeam = nil }
+                }
             if !matchTeamSearch.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { matchTeamSearch = "" }
                     .labelStyle(.iconOnly)
@@ -325,17 +328,24 @@ struct EventDetailView: View {
                 .glassRow()
             }
             if let matches = games.value {
-                let visibleMatches = matches.enumerated().filter { _, match in
-                    guard let selectedMatchTeam else { return true }
-                    return match.teams?.contains { $0.teamNumber == selectedMatchTeam } == true
+                let filteredMatches = matches.enumerated().filter { _, match in
+                    if let selectedMatchTeam {
+                        return match.teams?.contains { $0.teamNumber == selectedMatchTeam } == true
+                    }
+                    guard !teamQuery.isEmpty else { return true }
+                    let matchingTeams = matchingTeamNumbers
+                    return match.teams?.contains { member in
+                        guard let number = member.teamNumber else { return false }
+                        return matchingTeams.contains(number)
+                    } == true
                 }
                 if matches.isEmpty {
                     Text(feed == .results ? "No results published yet." : "No schedule published yet.")
                         .glassRow()
-                } else if visibleMatches.isEmpty {
+                } else if filteredMatches.isEmpty {
                     Text("No matches found for that team.").glassRow()
                 }
-                ForEach(visibleMatches, id: \.offset) { _, match in
+                ForEach(filteredMatches, id: \.offset) { _, match in
                     NavigationLink {
                         MatchDetailView(event: event, season: season, match: match)
                     } label: {
@@ -423,6 +433,18 @@ struct EventDetailView: View {
     private var eventTeamNumbers: Set<Int> {
         let numbers = matchTeams.compactMap(\.teamNumber) + (ranks.value ?? []).compactMap(\.teamNumber)
         return Set(numbers.filter { $0 > 0 })
+    }
+
+    private var matchingTeamNumbers: Set<Int> {
+        if let query = teamNumberQuery {
+            return Set(eventTeamNumbers.filter { String($0).contains(query) })
+        }
+        let query = teamQuery
+        let names = publishedTeamNames
+        return Set(eventTeamNumbers.filter { number in
+            names[number]?.localizedStandardContains(query) == true
+                || directoryTeamNames[number]?.contains { $0.localizedStandardContains(query) } == true
+        })
     }
 
     private var publishedTeamNames: [Int: String] {
