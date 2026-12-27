@@ -65,12 +65,18 @@ nonisolated struct FTCStrategyRoster: Decodable, Sendable {
 nonisolated struct FTCAllianceInvitations: Decodable, Sendable {
     let selections: [[String: FTCScoreValue]]?
 }
+nonisolated struct FTCOfficialAlliances: Decodable, Sendable {
+    let alliances: [[String: FTCScoreValue]]?
+}
+
 nonisolated struct StrategyEventData: Sendable {
     struct Allocation: Sendable, Equatable {
         let slots: Int
         let destination: String?
     }
 
+    var history = TournamentHistory()
+    var actualAlliances: [AllianceDraft.Lineup]?
     let ranks: [Int: FTCRanking]
     let allocation: Allocation?
     let captains: Int?
@@ -99,5 +105,56 @@ nonisolated struct StrategyEventData: Sendable {
 nonisolated enum StrategyDataScope {
     static func includes(observed: Date, cutoff: Date, permitCurrent: Bool) -> Bool {
         permitCurrent || observed < cutoff
+    }
+}
+
+nonisolated struct FTCAwards: Decodable, Sendable {
+    let awards: [FTCAward]?
+}
+
+nonisolated struct FTCAward: Decodable, Sendable, Hashable {
+    enum Group: String, CaseIterable {
+        case inspire = "Inspire", judged = "Judged awards", alliance = "Tournament alliances", other = "Other recognition"
+    }
+    let name: String
+    let teamNumber: Int?
+    let person: String?
+    let teamName: String?
+
+    var judged: AdvancementRules.Award? {
+        guard person?.isEmpty != false else { return nil }
+        let key = name.lowercased().filter(\.isLetter)
+        return AdvancementRules.Award.allCases.first { key.hasPrefix($0.rawValue.lowercased() + "award") }
+    }
+
+    var place: Int {
+        let lower = name.lowercased()
+        if lower.contains("2nd") || lower.contains("second") { return 2 }
+        if lower.contains("3rd") || lower.contains("third") { return 3 }
+        return 1
+    }
+
+    var group: Group {
+        if let judged { return judged == .inspire ? .inspire : .judged }
+        return name.localizedCaseInsensitiveContains("alliance") ? .alliance : .other
+    }
+}
+
+/// Models are immutable snapshots. Both the last training date and the
+/// server publication time must precede their respective boundaries.
+nonisolated struct PublishedDraftModel: Decodable, Sendable {
+    let season: Int
+    let level: String
+    let captains: Int
+    let through: String
+    let published: Double
+    let model: DraftLearning.Model
+
+    func eligible(season year: Int, level format: String, captains count: Int, before day: String, cutoff: Date) -> Bool {
+        season == year && level == format && captains == count && through == model.through &&
+            through.count == 10 && through < day && published > 0 && published < cutoff.timeIntervalSince1970 &&
+            [2, 5].contains(model.weights.count) && model.weights.allSatisfy { $0.isFinite && abs($0) < 1_000 } &&
+            model.weights[1] > 0 && model.validation.events >= 4 && model.validation.turns >= 16 &&
+            model.validation.logLoss < model.rankOnly.logLoss
     }
 }

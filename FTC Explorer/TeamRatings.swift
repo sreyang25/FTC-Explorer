@@ -236,7 +236,7 @@ nonisolated struct EventRatings: Sendable {
     }
 }
 
-nonisolated private struct PlayedQualification {
+nonisolated struct PlayedQualification {
     let number: Int
     let series: Int
     let red: (score: Double, teams: [Int])

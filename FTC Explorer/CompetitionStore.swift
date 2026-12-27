@@ -127,9 +127,39 @@ final class CompetitionStore {
     }
 
     private let selectionAllocations = ResponseCache<FTCAdvancementAllocation?>()
+    private let awardCache = ResponseCache<FTCAwards?>()
+
+    func eventAwards(_ event: String, season: Int) async throws -> ObservedResponse<FTCAwards?> {
+        try await awardCache.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("awards", event: event, season: season)
+        }
+    }
+
     private let selectionPoints = ResponseCache<[FTCAdvancementPoints]?>()
     private let selectionSources = ResponseCache<[FTCAdvancementSource]?>()
     private let selectionRosters = ResponseCache<FTCStrategyRoster?>()
+    private let publishedDrafts = ResponseCache<PublishedDraftModel?>()
+    private let lineups = ResponseCache<FTCOfficialAlliances?>()
+
+    func officialAlliances(_ event: String, season: Int) async throws -> ObservedResponse<FTCOfficialAlliances?> {
+        try await lineups.observed("\(season)/\(event.uppercased())") { [service] in
+            try await service.selectionFeed("alliances", event: event, season: season)
+        }
+    }
+
+    func draftPreferences(event: FTCEvent, season: Int, captains: Int?, cutoff: Date) async throws -> DraftLearning.Model? {
+        guard let captains, let start = event.dateStart, let level = DraftFeatures.level(event) else { return nil }
+        let day = String(start.prefix(10))
+        guard day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
+        let key = "\(season)/\(level)/\(captains)/\(day)/\(cutoff.timeIntervalSince1970)"
+        let snapshot = try await publishedDrafts.get(key, seconds: 600) { [service] in
+            try await service.draftSnapshot(season: season, level: level, captains: captains, before: day, cutoff: cutoff)
+        }
+        guard let snapshot, snapshot.eligible(season: season, level: level, captains: captains, before: day, cutoff: cutoff)
+        else { return nil }
+        return snapshot.model
+    }
+
     private let selectionInvitations = ResponseCache<FTCAllianceInvitations?>()
 
     func advancementAllocation(_ event: String, season: Int) async throws -> ObservedResponse<FTCAdvancementAllocation?> {

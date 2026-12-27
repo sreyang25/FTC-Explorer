@@ -59,9 +59,11 @@ for (const [query, suffix, field] of [
   }
 }
 for (const [path, query, data] of [
+  ["awards/ABC", "awards&eventCode=abc", { awards: [{ teamNumber: 7641, name: "Reach Award" }] }],
   ["advancement/ABC?excludeSkipped=true", "advancement&eventCode=abc", { slots: 5, advancesTo: "REGIONAL", advancement: null }],
   ["advancement/ABC/points", "advancementPoints&eventCode=ABC", [{ team: 7641, points: [50, 12, 10, 18, 10] }]],
   ["advancement/ABC/source", "advancementSource&eventCode=ABC", [{ advancedFrom: "QUAL", slots: 2 }]],
+  ["alliances/ABC", "alliances&eventCode=abc", { alliances: [{ number: 1, captain: { teamNumber: 123 }, round1: { teamNumber: 456 } }] }],
   ["alliances/ABC/selection", "allianceSelection&eventCode=ABC", { selections: null, count: 0 }],
   ["teams?eventCode=ABC&page=2", "eventTeams&eventCode=ABC&page=2", { teams: [], pageCurrent: 2, pageTotal: 2 }],
 ]) {

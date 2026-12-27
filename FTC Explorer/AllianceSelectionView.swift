@@ -19,7 +19,7 @@ struct AllianceSelectionView: View {
                 }
                 ForEach(filtered, id: \.code) { event in
                     NavigationLink {
-                        SelectionWorkspace(event: event, season: listing.season)
+                        EventDetailView(event: event, season: listing.season, selection: true)
                     } label: {
                         EventLabel(event: event)
                     }
@@ -41,8 +41,8 @@ struct AllianceSelectionView: View {
     }
 }
 
-private struct SelectionWorkspace: View {
-    enum Page: String, CaseIterable { case partners = "Partners", strategy = "Strategy", compare = "Compare", simulator = "Simulator" }
+struct SelectionWorkspace: View {
+    enum Page: String, CaseIterable { case strategy = "Strategy", partners = "Partners", compare = "Compare", simulator = "Simulator" }
     enum TeamSlot: Hashable, Identifiable {
         case anchor, opponent(Int), matchup(Alliance, Int)
         var id: Self { self }
@@ -68,12 +68,23 @@ private struct SelectionWorkspace: View {
     @State private var lineup = AllianceLineup()
     @State private var includePrior = false
     @State private var strategySlots = ""
+    @State private var strategySource = CompetitionLoad<StrategyEventData>()
+    @State private var strategyObjective = AllianceStrategyView.Objective.likely
+    @State private var assumeNoAwards = false
+    @State private var assumeUnknownEligible = true
+    @State private var declineSensitivity = false
+    @State private var eligibilityOverrides: [Int: Bool] = [:]
     @State private var directoryNames: [Int: String] = [:]
     @State private var selectedMode: SelectionTiming.Mode?
     @State private var customCutoff: Date?
     @State private var target: PredictorMatchID?
 
-    init(event: FTCEvent, season: Int) {
+    let active: Bool
+    @State private var showingSettings = false
+    @State private var resultsFirst: Bool?
+
+    init(event: FTCEvent, season: Int, active: Bool) {
+        self.active = active
         self.event = event
         self.season = season
         _page = State(initialValue: AdvancementRules.forSeason(season) == nil ? .partners : .strategy)
@@ -81,9 +92,7 @@ private struct SelectionWorkspace: View {
 
     var body: some View {
         List {
-            EventLabel(event: event).glassRow()
             if let data = snapshot.value {
-                settings(data)
                 Picker("Alliance selection tools", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -94,13 +103,38 @@ private struct SelectionWorkspace: View {
                     case .partners:
                         partners(data, engine: engine)
                     case .strategy:
-                        anchorRow(data, engine: engine)
-                        if let anchor {
+                        let published = mode(data) == .published
+                        if published {
+                            Picker("Strategy section", selection: Binding(get: { resultsFirst ?? (data.timing.defaultMode == .published) },
+                                set: { resultsFirst = $0 })) {
+                                Text("Performances").tag(true)
+                                Text("Selection Helper").tag(false)
+                            }.pickerStyle(.segmented).listRowBackground(Color.clear)
+                        }
+                        if published && (resultsFirst ?? (data.timing.defaultMode == .published)) {
+                            TournamentPerformances(event: event, season: season, name: { title($0, in: data) }) { number in
+                                if anchor != number { comparison.removeAll() }
+                                anchor = number
+                                clearComparisonOpponent(number)
+                                resultsFirst = false
+                            }.id(data.loadedAt)
+                        } else {
+                            anchorRow(data, engine: engine)
+                        }
+                        if let anchor, !published || !(resultsFirst ?? (data.timing.defaultMode == .published)) {
                             AllianceStrategyView(event: event, season: season, snapshot: data, analysis: engine,
                                 team: anchor, absent: unavailable,
                                 permitCurrent: mode(data) == .published || (activeTarget(data) == nil
                                     && customCutoff == nil && data.timing.decisionLimit == data.loadedAt),
-                                name: { title($0, in: data) }, overrideSlots: $strategySlots)
+                                name: { title($0, in: data) }, source: strategySource,
+                                objective: $strategyObjective, overrideSlots: $strategySlots,
+                                compared: comparison, toggleCompare: { number in
+                                    if comparison.remove(number) == nil {
+                                        comparison.insert(number)
+                                        clearComparisonOpponent(number)
+                                    }
+                                }, assumeNoAwards: $assumeNoAwards, assumeUnknownEligible: $assumeUnknownEligible,
+                                declineSensitivity: $declineSensitivity, eligibilityOverrides: $eligibilityOverrides)
                                 .id("\(anchor)/\(data.loadedAt.timeIntervalSinceReferenceDate)/\(engine.cutoff.timeIntervalSinceReferenceDate)")
                         }
                     case .compare:
@@ -122,10 +156,23 @@ private struct SelectionWorkspace: View {
             }
         }
         .competitionList()
-        .navigationTitle("Alliance Selection")
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("Refresh", systemImage: "arrow.clockwise") { snapshot.retry += 1 }
+            if active {
+                Button("Prediction settings", systemImage: "slider.horizontal.3") { showingSettings = true }
+            }
+        }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                List {
+                    EventLabel(event: event).glassRow()
+                    if let data = snapshot.value { settings(data) }
+                    Button("Refresh data", systemImage: "arrow.clockwise") {
+                        showingSettings = false
+                        snapshot.retry += 1
+                    }
+                }.competitionList().navigationTitle("Prediction settings")
+                    .toolbar { Button("Done") { showingSettings = false } }
+            }
         }
         .sheet(item: $slot) { selected in
             if let data = snapshot.value {
@@ -155,6 +202,10 @@ private struct SelectionWorkspace: View {
         .task(id: snapshot.value?.loadedAt) {
             guard let data = snapshot.value else { return }
             await resolveNames(for: data.teams)
+        }
+        .onChange(of: analysisKey) {
+            // Never retain tournament feeds across snapshot or cutoff changes.
+            strategySource = CompetitionLoad<StrategyEventData>()
         }
         .task(id: analysisKey) {
             guard let data = snapshot.value else { return }
@@ -296,7 +347,7 @@ private struct SelectionWorkspace: View {
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 LabeledContent("My team", value: title(anchor, in: data))
-                if let anchor {
+                if let anchor, page != .strategy {
                     SelectionEvidence(evidence: engine.evidence[anchor])
                 }
             }

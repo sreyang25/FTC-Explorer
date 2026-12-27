@@ -4,6 +4,16 @@ import Supabase
 nonisolated struct FTCAPIService: Sendable {
     let client: SupabaseClient
 
+    func draftSnapshot(season: Int, level: String, captains: Int, before day: String,
+                       cutoff: Date) async throws -> PublishedDraftModel? {
+        let rows: [PublishedDraftModel] = try await client.from("draft_models").select()
+            .eq("season", value: season).eq("level", value: level).eq("captains", value: captains)
+            .lt("through", value: day).lt("published", value: cutoff.timeIntervalSince1970)
+            .order("through", ascending: false).order("published", ascending: false)
+            .limit(1).execute().value
+        return rows.first
+    }
+
     func fetchRankingPage(season: Int?, metric: RankingMetric) async throws -> RankingPage {
         let query = client.from("world_rankings").select().eq("metric", value: metric.rawValue)
         if let season { _ = query.eq("season", value: season) }

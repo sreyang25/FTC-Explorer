@@ -30,15 +30,8 @@ nonisolated struct AdvancementRules: Sendable {
         }
     }
 
-    // BIOBUZZ TU15, Table 13-2. A dual division uses the smaller division.
     func captainCount(qualificationTeams: Int) -> Int? {
-        switch qualificationTeams {
-        case 4...10: 2
-        case 11...20: 4
-        case 21...40: 6
-        case 41...64: 8
-        default: nil
-        }
+        AllianceDraft.captainCount(season: 2026, field: qualificationTeams)
     }
 
     // Section 4.1.1. Bisection evaluates the inverse error function on its
@@ -131,6 +124,24 @@ nonisolated struct AdvancementStanding: Sendable, Equatable {
     var total: Int { qualification + selection + playoff + awards }
 
     private var sortingPoints: [Int] { [total, awards, playoff, selection, qualification] }
+
+    // Compare a single hypothetical total against a fixed eligible field.
+    // The same ordered criteria apply as in the full standings.
+    func position(against rivals: [Self], awardPoints: Int) -> ClosedRange<Int> {
+        let own = [total - awards + awardPoints, awardPoints, playoff, selection, qualification]
+        var rank = 1, unresolved = 0
+        for rival in rivals where rival.team != team {
+            let other = rival.sortingPoints
+            if own != other {
+                if own.lexicographicallyPrecedes(other) { rank += 1 }
+            } else if let a = tiebreak, let b = rival.tiebreak, a.count == 4, b.count == 4, a != b {
+                if a.lexicographicallyPrecedes(b) { rank += 1 }
+            } else {
+                unresolved += 1
+            }
+        }
+        return rank...(rank + unresolved)
+    }
 
     // Retain rank bounds when the recorded tiebreaks cannot settle the order.
     static func rankBounds(_ standings: [Self], eligible: Set<Int>) -> [Int: ClosedRange<Int>] {

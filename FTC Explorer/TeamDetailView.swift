@@ -62,6 +62,8 @@ struct TeamDetailView: View {
                     }
                 }
                 .glassRow()
+                TeamAwardHistory(team: team.id, history: visible)
+                    .id("\(history.season)/\(eventCode ?? "")")
                 performance(visible)
                 TeamAnalyticsDashboard(history: visible, team: team.id, eventCode: eventCode)
                     .id("\(history.season)/\(eventCode ?? "")")

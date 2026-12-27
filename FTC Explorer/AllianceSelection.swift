@@ -140,6 +140,7 @@ nonisolated struct AllianceSelection: Sendable {
     }
 
     let season: Int
+    let selectedEvent: String
     let cutoff: Date
     let target: PredictorMatchID?
     let snapshotDate: Date?
@@ -167,6 +168,7 @@ nonisolated struct AllianceSelection: Sendable {
          target: PredictorMatchID? = nil, snapshotDate: Date? = nil,
          checkpoints: [SelectionCheckpoint]? = nil) throws {
         self.season = season
+        self.selectedEvent = event.uppercased()
         self.cutoff = cutoff
         self.target = target
         self.snapshotDate = snapshotDate

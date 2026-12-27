@@ -13,6 +13,15 @@ nonisolated struct AllianceStrategy {
         var officialPoints: AdvancementStanding? = nil
         var eligible: Bool? = nil
         var alreadyAdvanced: Bool? = nil
+        var home: Bool?
+        var previousInspire = false
+        var discretionaryAward = false
+        var publishedAward: Int?
+        var awardsFinal = true
+        var awardPoints: Int? {
+            if let value = officialPoints?.awards, value > 0 || awardsFinal { return value }
+            return publishedAward
+        }
     }
 
     struct PairInput: Sendable {
@@ -45,14 +54,51 @@ nonisolated struct AllianceStrategy {
         var simulateAdvancement = true
         var declineRate: Double = 0
         var pairs: [ScoreLineupPair: PairInput] = [:]
+        var history = TournamentHistory()
+        var modelAwards = false
+        var features: DraftFeatures?
+        var acceptedFit: AcceptedPartnerFit?
     }
 
     enum Tier: String, Sendable {
         case likely = "Likely", competitive = "Competitive", reach = "Reach", unlikely = "Unlikely"
     }
 
+    enum Contact: String, Sendable {
+        case priority = "Priority connection"
+        case potential = "Potential connection"
+        case reach = "Reach"
+        case scout = "Scouting candidate"
+    }
+
     struct Option: Identifiable, Sendable {
         let id: Int
+        var matches = 0
+        var paired = 0
+        // Only the ordinary simulation contributes to these counters.
+        // An invitation can be declined even when the team later captains.
+        var seeds: [Int: Int] = [:]
+        var promoted = 0
+        var pickedUs = 0
+        var wePicked = 0
+        var captained: Int { seeds.values.reduce(0, +) }
+        var typicalSeed: Int? {
+            seeds.keys.sorted().max { seeds[$0, default: 0] < seeds[$1, default: 0] }
+        }
+
+        func contact(trials: Int) -> Contact? {
+            guard trials > 0 else { return nil }
+            if wePicked > offered { return .scout }
+            guard offered > 0, captained > 0 else { return nil }
+            if promoted * 2 >= captained { return .potential }
+            if captained * 2 >= trials && offered * 5 >= trials { return .priority }
+            return .reach
+        }
+
+        var advancementGain = 0
+        var breakdown = Breakdown()
+        var alternate = Breakdown()
+        var details: Breakdown { usesAlternatePairing ? alternate : breakdown }
         var available = 0
         var offered = 0
         var attainable = 0
@@ -61,6 +107,8 @@ nonisolated struct AllianceStrategy {
         var ourCertain = 0, ourPossible = 0, partnerCertain = 0, partnerPossible = 0
         var qualificationScenarios = 0
         var alternateScenarios = 0, alternateCertain = 0, alternatePossible = 0
+        var alternatePartnerCertain = 0, alternatePartnerPossible = 0
+        var alternatePartnerPoints: [Int] = [], alternatePartnerPositions: [Int] = []
         var usesAlternatePairing: Bool { qualificationScenarios == 0 && alternateScenarios > 0 }
         var ourLow: [Int] = [], ourHigh: [Int] = [], partnerLow: [Int] = [], partnerHigh: [Int] = []
         var partnerBestRank: [Int] = [], partnerWorstRank: [Int] = []
@@ -82,7 +130,12 @@ nonisolated struct AllianceStrategy {
             }
             return probability(ourCertain, ourPossible)
         }
-        var theirAdvancement: ClosedRange<Double>? { probability(partnerCertain, partnerPossible) }
+        var theirAdvancement: ClosedRange<Double>? {
+            if usesAlternatePairing {
+                return Double(alternatePartnerCertain) / Double(alternateScenarios)...Double(alternatePartnerPossible) / Double(alternateScenarios)
+            }
+            return probability(partnerCertain, partnerPossible)
+        }
 
         private func probability(_ certain: Int, _ possible: Int) -> ClosedRange<Double>? {
             guard qualificationScenarios > 0 else { return nil }
@@ -90,8 +143,8 @@ nonisolated struct AllianceStrategy {
         }
 
         var ourPoints: ClosedRange<Int>? { Self.bounds(ourLow, ourHigh) }
-        var partnerPoints: ClosedRange<Int>? { Self.bounds(partnerLow, partnerHigh) }
-        var partnerPosition: ClosedRange<Int>? { Self.bounds(partnerBestRank, partnerWorstRank) }
+        var partnerPoints: ClosedRange<Int>? { usesAlternatePairing ? Self.range(alternatePartnerPoints) : Self.bounds(partnerLow, partnerHigh) }
+        var partnerPosition: ClosedRange<Int>? { usesAlternatePairing ? Self.range(alternatePartnerPositions) : Self.bounds(partnerBestRank, partnerWorstRank) }
 
         private static func bounds(_ low: [Int], _ high: [Int]) -> ClosedRange<Int>? {
             guard let minimum = range(low)?.lowerBound, let maximum = range(high)?.upperBound else { return nil }
@@ -105,7 +158,61 @@ nonisolated struct AllianceStrategy {
         }
     }
 
+    struct Breakdown: Sendable {
+        var qualification: [Int] = [], selection: [Int] = [], playoff: [Int] = [], awards: [Int] = []
+        var totals: [Int] = [], positions: [Int] = [], lastSlot: [Int] = []
+        var sensitivity: [Int: Int] = [:], sensitivityUpper: [Int: Int] = [:]
+        var sensitivityCount: [Int: Int] = [:]
+
+        mutating func record(_ row: AdvancementStanding, field: [AdvancementStanding],
+                             eligible: Set<Int>, slots: Int?, position: ClosedRange<Int>?,
+                             scenarios: [Int]) {
+            qualification.append(row.qualification)
+            selection.append(row.selection)
+            playoff.append(row.playoff)
+            awards.append(row.awards)
+            totals.append(row.total)
+            if let position { positions += [position.lowerBound, position.upperBound] }
+            guard let slots, slots > 0, eligible.contains(row.team) else { return }
+            let rivals = field.filter { $0.team != row.team && eligible.contains($0.team) }
+            let cutoff = rivals.count >= slots ? rivals.map(\.total).sorted(by: >)[slots - 1] : nil
+            if let cutoff { lastSlot.append(cutoff) }
+            // Keep rivals fixed. Show the points needed to beat their cutoff,
+            // not an extra award being distributed to the field.
+            for points in scenarios {
+                let position = row.position(against: rivals, awardPoints: points)
+                if position.upperBound <= slots { sensitivity[points, default: 0] += 1 }
+                if position.lowerBound <= slots { sensitivityUpper[points, default: 0] += 1 }
+                sensitivityCount[points, default: 0] += 1
+            }
+        }
+    }
+
     struct Report: Sendable {
+        // Rank across *all* trials, never by P(invitation | captained).
+        // Very rare promotions can otherwise look like guaranteed invitations.
+        func outreach(byTeam: [Int: AllianceSelection.Recommendation] = [:]) -> [Option] {
+            guard trials > 0, let own = ourProfile, own.matches >= 3 else { return [] }
+            let contacts = options.filter { $0.matches >= 3 && $0.contact(trials: trials) != nil }
+            func order(_ option: Option) -> [Double] {
+                let stability = option.wePicked > option.offered ? option.available : option.captained
+                let fit = byTeam[option.id]?.score ?? 50
+                let advance = option.qualificationScenarios >= 20 ? option.ourAdvancement?.lowerBound : nil
+                return [Double(max(option.wePicked, option.offered)), Double(stability), fit,
+                        advance ?? baseline?.lowerBound ?? 0]
+            }
+            return Array(contacts.sorted {
+                let a = order($0), b = order($1)
+                return a == b ? $0.id < $1.id : b.lexicographicallyPrecedes(a)
+            }.prefix(3))
+        }
+
+        var schedule: DraftSchedule?
+        var learned: DraftLearning.Model?
+        var usesAcceptedFit = false
+        var usesContext = false
+        let historicalDraft, historicalAwards: Bool
+        let unpaired: Int
         let trials, captained: Int
         let typicalTurn: Int?
         let projectedRank: ClosedRange<Int>?
@@ -119,7 +226,7 @@ nonisolated struct AllianceStrategy {
     @concurrent static func prepare(
         _ model: AllianceSelection, teams: [TeamInput], us: Int, captains: Int, slots: Int?,
         absent: Set<Int>, finalRanks: Bool, assumeNoAwards: Bool, simulateAdvancement: Bool,
-        declineRate: Double
+        declineRate: Double, history: TournamentHistory = .init(), acceptedFit: AcceptedPartnerFit? = nil
     ) async throws -> Report {
         var profiles = teams
         let ids = profiles.map(\.team)
@@ -142,9 +249,17 @@ nonisolated struct AllianceStrategy {
             }
         }
         guard let rules = AdvancementRules.forSeason(model.season) else { throw FTCCompetitionError.invalidRequest }
-        return try simulate(.init(rules: rules, teams: profiles, us: us, captains: captains, slots: slots,
+        let eventScores = model.eventQualificationGames(model.selectedEvent).flatMap { game in
+            [DraftFeatures.AllianceScore(teams: game.red, points: Double(game.redPoints)),
+             DraftFeatures.AllianceScore(teams: game.blue, points: Double(game.bluePoints))]
+        }
+        let features = DraftFeatures(teams: ids, ratings: model.ratings, scores: eventScores)
+        var report = try simulate(.init(rules: rules, teams: profiles, us: us, captains: captains, slots: slots,
             absent: absent, finalRanks: finalRanks, assumeNoAwards: assumeNoAwards,
-            simulateAdvancement: simulateAdvancement, declineRate: declineRate, pairs: pairs))
+            simulateAdvancement: simulateAdvancement, declineRate: declineRate, pairs: pairs, history: history,
+            modelAwards: true, features: features, acceptedFit: acceptedFit))
+        report.schedule = try DraftSchedule(model: model, team: us, field: Set(ids))
+        return report
     }
 
     static func simulate(_ input: Inputs, trials: Int = 300) throws -> Report {
@@ -154,20 +269,43 @@ nonisolated struct AllianceStrategy {
               Set(ordered.map(\.team)).count == field, Set(ordered.map(\.rank)) == Set(1...field),
               ordered.contains(where: { $0.team == input.us }) else { throw FTCCompetitionError.invalidRequest }
         let byTeam = Dictionary(uniqueKeysWithValues: ordered.map { ($0.team, $0) })
-        let completeAwards = ordered.allSatisfy { $0.officialPoints != nil }
+        let completeAwards = ordered.allSatisfy { $0.awardPoints != nil }
+        let historyWeights = input.history.awardWeights(field: field, rules: input.rules)
+        // Estimate preferences only for a complete field. In-progress ranks
+        // still use the original cutoff-aware scenario until quals finish.
+        let ready = input.finalRanks && input.features != nil
+        let useAccepted = ready && input.acceptedFit != nil && input.captains == 4 && input.declineRate == 0
+        let learned = ready && !useAccepted ? input.history.draftModel : nil
+        let weights = useAccepted ? AcceptedPartnerFit.weights : learned?.weights
+        let rankSlope = weights == nil ? input.history.rankSlope(field: field, rules: input.rules) : nil
+        var utilities: [Int: [Int: Double]] = [:]
+        if let weights, let features = input.features {
+            for lead in ordered {
+                var scores: [Int: Double] = [:]
+                for row in ordered where row.team != lead.team {
+                    let vector = features.vector(lead: lead.team, candidate: row.team, rank: row.rank)
+                    scores[row.team] = DraftLearning.utility(weights, vector)
+                }
+                utilities[lead.team] = scores
+            }
+        }
+        let own = byTeam[input.us]
+        let awardScenarios = [0] + Array(Set(input.rules.awardPool(field: field))).sorted().filter {
+            $0 < 15 || (own?.home != false && ($0 != 60 || own?.previousInspire != true))
+        }
         let completeEligibility = ordered.allSatisfy { $0.eligible != nil }
         let hasPlayoffEvidence = ordered.filter { !input.absent.contains($0.team) }.allSatisfy { $0.skill != nil }
         let active = ordered.filter { !input.absent.contains($0.team) }
         let modeledField = active.filter { $0.skill != nil }.count * 4 >= active.count * 3
         let canAdvance = input.simulateAdvancement && modeledField && byTeam[input.us]?.skill != nil && input.slots != nil
-            && completeEligibility && (completeAwards || input.assumeNoAwards)
+            && completeEligibility && (completeAwards || input.assumeNoAwards || input.modelAwards)
             && (input.finalRanks || ordered.allSatisfy { $0.remaining != nil })
         let eligible = Set(ordered.filter { $0.eligible == true }.map(\.team))
         let evidence = ordered.filter { $0.matches >= 3 }.count
         let supported = evidence >= max(4, input.captains)
         // Scenario comparisons use the same trial draws for every candidate.
         var options = Dictionary(uniqueKeysWithValues: ordered.filter { $0.team != input.us }
-            .map { ($0.team, Option(id: $0.team)) })
+            .map { ($0.team, Option(id: $0.team, matches: $0.matches)) })
         var turnCounts: [Int: Int] = [:]
         var ranks: [Int] = []
         var baselineCertain = 0, baselinePossible = 0
@@ -195,6 +333,7 @@ nonisolated struct AllianceStrategy {
             merits[row.team] = value
         }
 
+        let qualificationPoints = (1...field).map { input.rules.qualification(rank: $0, field: field) ?? 0 }
         for trial in 0..<trials {
             try Task.checkCancellation()
             var random = SelectionRandom(state: UInt64(trial + 1) &* 169721)
@@ -212,16 +351,36 @@ nonisolated struct AllianceStrategy {
             }
             let rankByTeam = Dictionary(uniqueKeysWithValues: ranked.enumerated().map { ($0.element, $0.offset + 1) })
             ranks.append(rankByTeam[input.us] ?? field)
-            // Common per-team draws make forced-pick comparisons less sensitive
-            // to unrelated changes in the rest of the same draft.
-            let preferences: [Int: [Int: Double]] = Dictionary(uniqueKeysWithValues: teamIDs.map { lead in
-                let values = Dictionary(uniqueKeysWithValues: teamIDs.filter { $0 != lead }.map {
-                    ($0, Double.random(in: -0.14...0.14, using: &random))
-                })
-                return (lead, values)
-            })
+            // Gumbel-max samples conditional choices without replacement.
+            // Use common draws across counterfactuals so only the pick changes.
+            var awardRandom = SelectionRandom(state: UInt64(trial + 1) &* 7919)
+            let awards = input.modelAwards && !completeAwards && !input.assumeNoAwards
+                ? input.rules.distributeAwards(teams: ordered, weights: historyWeights ?? [:], random: &awardRandom) : [:]
             let declines = Set(teamIDs.filter { _ in Double.random(in: 0..<1, using: &random) < min(1, max(0, input.declineRate)) })
-            let preferenceStyle = trial % 3
+            var preferences: [Int: [Int: Double]] = [:]
+            for lead in ranked {
+                var values: [Int: Double] = [:]
+                for candidate in ranked where candidate != lead {
+                    let noise = -log(-log(Double.random(in: Double.ulpOfOne..<1, using: &random)))
+                    if let utility = utilities[lead]?[candidate] {
+                        // Sample directly from the fitted choice distribution.
+                        // Adding the fallback strength here would count OPR twice.
+                        values[candidate] = utility + noise
+                        continue
+                    }
+                    let rank = 1 - Double(rankByTeam[candidate, default: field] - 1) / Double(max(1, field - 1))
+                    let info = pair(lead, candidate)
+                    let points = info?.expected.map { SkillForecast.cdf((Double($0) - average) / scale) } ?? 0.5
+                    let support = min(1, Double(min(byTeam[lead]?.matches ?? 0, byTeam[candidate]?.matches ?? 0)) / 8)
+                    let fit = ((info?.compatibility ?? 0.5) - 0.5) * support
+                    let quality = (merits[candidate] ?? 0.5) - 0.5 * rank - 0.25
+                    // Historical rank slope is the base log-odds. Performance
+                    // and fit are scenario adjustments, not calibrated effects.
+                    let strength = 6 * quality + 3 * (points - 0.5) + fit + (info?.reliability ?? 0.5) - 0.5
+                    values[candidate] = (rankSlope ?? 10) * rank + strength + noise
+                }
+                preferences[lead] = values
+            }
             func draft(preferred: Int?, hypothetical: Bool = false) -> AllianceDraft.Result {
                 var draftRanks = ranked
                 if hypothetical, let preferred {
@@ -239,19 +398,7 @@ nonisolated struct AllianceStrategy {
                             if hypothetical, lead == preferred, available.contains(input.us) { return input.us }
                         }
                         let choices = hypothetical ? available.filter { $0 != input.us && $0 != preferred } : available
-                        func priority(_ candidate: Int) -> Double {
-                            let rank = 1 - Double(rankByTeam[candidate, default: field] - 1) / Double(max(1, field - 1))
-                            let info = pair(lead, candidate)
-                            let points = info?.expected.map { SkillForecast.cdf((Double($0) - average) / scale) } ?? 0.5
-                            let quality = (points + (merits[candidate] ?? 0.5)) / 2
-                            let fit = info?.compatibility ?? 0.5
-                            let reliability = info?.reliability ?? 0.5
-                            let rankWeight = [0.40, 0.15, 0.10][preferenceStyle]
-                            let fitWeight = [0.20, 0.40, 0.55][preferenceStyle]
-                            return rank * rankWeight + (0.90 - rankWeight - fitWeight) * quality
-                                + fitWeight * fit + 0.10 * reliability
-                                + (preferences[lead]?[candidate] ?? 0)
-                        }
+                        func priority(_ candidate: Int) -> Double { preferences[lead]?[candidate] ?? 0 }
                         return choices.max {
                             let a = priority($0), b = priority($1)
                             return a == b ? $0 > $1 : a < b
@@ -263,8 +410,16 @@ nonisolated struct AllianceStrategy {
                 )
             }
             let baseline = draft(preferred: nil)
+            let initialLeads = Set(ranked.lazy.filter { !input.absent.contains($0) }.prefix(input.captains))
+            for lineup in baseline.alliances {
+                options[lineup.lead]?.seeds[lineup.number, default: 0] += 1
+                if !initialLeads.contains(lineup.lead) { options[lineup.lead]?.promoted += 1 }
+                if lineup.partner == input.us { options[lineup.lead]?.pickedUs += 1 }
+                if lineup.lead == input.us, let partner = lineup.partner { options[partner]?.wePicked += 1 }
+            }
             if let turn = baseline.ourTurn { turnCounts[turn, default: 0] += 1 }
             let ourAlliance = baseline.lineup(for: input.us)
+            if let teammate = ourAlliance?.teams.first(where: { $0 != input.us }) { options[teammate]?.paired += 1 }
             if let ours = ourAlliance, let teammate = ours.teams.first(where: { $0 != input.us }),
                let score = pair(input.us, teammate)?.expected {
                 baselinePickScores.append(score)
@@ -303,10 +458,10 @@ nonisolated struct AllianceStrategy {
                     let member = seeds[number]
                     let official = byTeam[number]?.officialPoints
                     return AdvancementStanding(team: number,
-                        qualification: input.rules.qualification(rank: index + 1, field: field) ?? 0,
+                        qualification: qualificationPoints[index],
                         selection: input.rules.selection(member?.1),
                         playoff: input.rules.playoff(member.flatMap { placements[$0.0] } ?? .other),
-                        awards: official?.awards ?? 0, tiebreak: official?.tiebreak)
+                        awards: byTeam[number]?.awardPoints ?? awards[number] ?? 0, tiebreak: official?.tiebreak)
                 }
                 let bounds = canAdvance ? AdvancementStanding.rankBounds(rows, eligible: eligible) : [:]
                 let champion = placements.first { $0.value == .winner }?.key
@@ -333,7 +488,20 @@ nonisolated struct AllianceStrategy {
                         let whatIf = draft(preferred: candidate, hypothetical: true)
                         if whatIf.lineup(for: input.us)?.teams.contains(candidate) == true {
                             options[candidate]?.alternateScenarios += 1
-                            if let position = evaluate(whatIf).bounds[input.us], let slots = input.slots {
+                            let simulation = evaluate(whatIf)
+                            if let row = simulation.rows.first(where: { $0.team == input.us }) {
+                                options[candidate]?.alternate.record(row, field: simulation.rows, eligible: eligible,
+                                    slots: input.slots, position: simulation.bounds[input.us], scenarios: awardScenarios)
+                            }
+                            if let row = simulation.rows.first(where: { $0.team == candidate }) {
+                                options[candidate]?.alternatePartnerPoints.append(row.total)
+                            }
+                            if let position = simulation.bounds[candidate], let slots = input.slots {
+                                options[candidate]?.alternatePartnerPositions += [position.lowerBound, position.upperBound]
+                                if position.upperBound <= slots { options[candidate]?.alternatePartnerCertain += 1 }
+                                if position.lowerBound <= slots { options[candidate]?.alternatePartnerPossible += 1 }
+                            }
+                            if let position = simulation.bounds[input.us], let slots = input.slots {
                                 if position.upperBound <= slots { options[candidate]?.alternateCertain += 1 }
                                 if position.lowerBound <= slots { options[candidate]?.alternatePossible += 1 }
                             }
@@ -350,11 +518,13 @@ nonisolated struct AllianceStrategy {
                     options[candidate]?.playoffScenarios += 1
                     if projection.champion == lineup.number { options[candidate]?.playoffTitles += 1 }
                 }
-                if hasPlayoffEvidence && input.simulateAdvancement {
+                if (hasPlayoffEvidence || canAdvance) && input.simulateAdvancement && byTeam[candidate]?.skill != nil {
                     for entry in projection.rows where entry.team == input.us || entry.team == candidate {
                         var high = entry.total
-                        if byTeam[entry.team]?.officialPoints == nil && !input.assumeNoAwards { high += 60 }
+                        if byTeam[entry.team]?.awardPoints == nil && !input.assumeNoAwards && !input.modelAwards { high += 60 }
                         if entry.team == input.us {
+                            options[candidate]?.breakdown.record(entry, field: projection.rows, eligible: eligible,
+                                slots: canAdvance ? input.slots : nil, position: projection.bounds[input.us], scenarios: awardScenarios)
                             options[candidate]?.ourLow.append(entry.total)
                             options[candidate]?.ourHigh.append(high)
                         } else {
@@ -372,6 +542,8 @@ nonisolated struct AllianceStrategy {
                     let ownPossible = ownRank.map { $0.lowerBound <= slots } ?? false
                     let partnerCertain = partnerRank.map { $0.upperBound <= slots } ?? false
                     let partnerPossible = partnerRank.map { $0.lowerBound <= slots } ?? false
+                    let baselineWon = base.bounds[input.us].map { $0.upperBound <= slots } ?? false
+                    options[candidate]?.advancementGain += (ownCertain ? 1 : 0) - (baselineWon ? 1 : 0)
                     if ownCertain { options[candidate]?.ourCertain += 1 }
                     if ownPossible { options[candidate]?.ourPossible += 1 }
                     if partnerCertain { options[candidate]?.partnerCertain += 1 }
@@ -386,7 +558,10 @@ nonisolated struct AllianceStrategy {
                 }
             }
         }
-        return .init(trials: supported ? trials : 0, captained: turnCounts.values.reduce(0, +),
+        return .init(learned: learned, usesAcceptedFit: useAccepted,
+            usesContext: learned?.weights.count == 5 && input.features?.consistency.count == field,
+            historicalDraft: rankSlope != nil, historicalAwards: historyWeights != nil,
+            unpaired: trials - options.values.reduce(0) { $0 + $1.paired }, trials: supported ? trials : 0, captained: turnCounts.values.reduce(0, +),
             typicalTurn: turnCounts.keys.sorted().max { turnCounts[$0, default: 0] < turnCounts[$1, default: 0] },
             projectedRank: Option.range(ranks), options: options.values.sorted { $0.id < $1.id },
             baseline: canAdvance ? Double(baselineCertain) / Double(trials)...Double(baselinePossible) / Double(trials) : nil,

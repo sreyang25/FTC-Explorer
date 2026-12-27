@@ -1,6 +1,19 @@
 import Foundation
 
 nonisolated struct AllianceDraft {
+    // DECODE and BIOBUZZ §13.7.1, Table 13-2. Single-division,
+    // one-round tournaments only. Advancement scoring stays season-specific.
+    static func captainCount(season: Int, field: Int) -> Int? {
+        guard season == 2025 || season == 2026 else { return nil }
+        switch field {
+        case 4...10: return 2
+        case 11...20: return 4
+        case 21...40: return 6
+        case 41...64: return 8
+        default: return nil
+        }
+    }
+
     struct Lineup: Sendable, Equatable {
         let number, lead: Int
         let partner: Int?

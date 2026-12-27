@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct AllianceStrategyView: View {
-    private enum Objective: String, CaseIterable {
+    enum Objective: String, CaseIterable {
+        case likely = "Most likely"
         case realistic = "Best realistic"
-        case competitive = "Best competitive"
+        case competitive = "Best theoretical"
         case available = "Best at our turn"
         case balanced = "Best balanced"
         case regional = "Best for advancement"
@@ -18,23 +19,68 @@ struct AllianceStrategyView: View {
     let permitCurrent: Bool
     let name: (Int) -> String
 
-    @State private var source = CompetitionLoad<StrategyEventData>()
+    let source: CompetitionLoad<StrategyEventData>
     @State private var results = CompetitionLoad<AllianceStrategy.Report>()
-    @State private var objective = Objective.realistic
+    @Binding var objective: Objective
+    @State private var configuring = false
+    @State private var testAcceptedPicks = false
+    @State private var selected: AllianceStrategy.Option?
     @Binding var overrideSlots: String
-    @State private var assumeNoAwards = true
-    @State private var assumeUnknownEligible = true
-    @State private var declineSensitivity = false
-    @State private var eligibilityOverrides: [Int: Bool] = [:]
+    let compared: Set<Int>
+    let toggleCompare: (Int) -> Void
+    @Binding var assumeNoAwards: Bool
+    @Binding var assumeUnknownEligible: Bool
+    @Binding var declineSensitivity: Bool
+    @Binding var eligibilityOverrides: [Int: Bool]
 
     var body: some View {
-        Group {
+        Section {
             if AdvancementRules.forSeason(season) == nil {
                 Text("Draft and advancement rules for this season are unavailable.").glassRow()
             } else if let data = source.value {
-                configuration(data)
-                if let ranked = data.ranks[team]?.rank {
-                    position(data, rank: ranked)
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(data.allocation?.destination ?? "Advancement").font(.headline)
+                        Text("Quals #\(points(data.ranks[team]?.rank)) · \(points(data.captains)) leads · \(slots(data).map(String.init) ?? "?") spots")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        if let schedule = results.value?.schedule, let rank = schedule.oprRank {
+                            Text("OPR \(decimal(results.value?.ourProfile?.opr)) · #\(rank) by OPR")
+                                .font(.caption)
+                        }
+                        if let report = results.value, report.trials > 0 {
+                            Text("Baseline \(probability(report.baseline)) · Unpaired \(frequency(report.unpaired, report.trials))")
+                                .font(.caption.weight(.medium))
+                            if report.unpaired > (report.options.map(\.paired).max() ?? 0) {
+                                Text("Going unpaired was the most frequent outcome.").font(.caption.weight(.semibold))
+                            }
+                            Text(status(report, data: data)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Strategy settings", systemImage: "gearshape") { configuring = true }
+                        .labelStyle(.iconOnly).buttonStyle(.glass)
+                }
+                .glassRow()
+                .sheet(isPresented: $configuring) {
+                    NavigationStack {
+                        List {
+                            configuration(data)
+                            if let rank = data.ranks[team]?.rank { position(data, rank: rank) }
+                            if let report = results.value {
+                                preferenceDetails(report, data: data)
+                                Section("Method") {
+                                    Text("Who to talk to uses teams with at least three matches each. The higher of their approaches and our picks determines order. Captain or availability counts, partner score and supported advancement results break ties.")
+                                    Text(report.usesAcceptedFit ? "An approach means a completed pick in this scenario. We cannot observe declined invitations in the training data." : "An approach means an invitation, including one we declined.")
+                                    Text("Priority means they lead in at least half the drafts and approach us in at least one in five. Potential means at least half their turns require promotion. Reach covers less frequent opportunities. Scouting means we picked them more often than they approached us.")
+                                    Text("Draft results are frequencies in \(report.trials) simulations. Earlier picks remove teams, and leads can move up. These are not calibrated captain probabilities.")
+                                    Text("Best realistic weights projected score by draft opportunity. Best for advancement compares a preferred pick with the ordinary draft, including missed opportunities.")
+                                    Text("Award scenarios use required placements for the field size. Unverified teams are assumed eligible for Inspire unless a prior win is known. Earlier award points are shrunk toward the field mean and weighted only when they improve prediction error on later events. Optional awards enter once published.")
+                                    Text("Local award and fallback sample · \(data.history.events.count) earlier tournaments")
+                                }
+                            }
+                        }.competitionList().navigationTitle("Strategy settings")
+                            .toolbar { Button("Done") { configuring = false } }
+                    }
                 }
                 if data.standingsConflict || data.captains == nil || data.ranks[team] == nil {
                     Text("The draft needs a verified bracket size and a complete qualification ranking. Try again once FIRST publishes the field and standings.")
@@ -48,8 +94,22 @@ struct AllianceStrategyView: View {
                 LoadStatus(state: source, message: "Loading FIRST tournament and advancement data…")
             }
         }
+        .sheet(item: $selected) { choice in
+            if let report = results.value, let data = source.value {
+                NavigationStack {
+                    List {
+                        Button(compared.contains(choice.id) ? "Remove from Compare" : "Add to Compare",
+                               systemImage: "rectangle.split.2x1") { toggleCompare(choice.id) }
+                            .glassRow(interactive: true)
+                        partner(choice, report: report, data: data,
+                                recommendation: analysis.ranking(anchor: team, candidates: [choice.id]).first)
+                    }.competitionList().navigationTitle(name(choice.id)).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("Done") { selected = nil } }
+                }
+            }
+        }
         .task(id: source.retry) {
-            guard AdvancementRules.forSeason(season) != nil else { return }
+            guard source.value == nil, AdvancementRules.forSeason(season) != nil else { return }
             await source.run(key: String(source.retry)) {
                 try await CompetitionStore.shared.strategyEvent(event, season: season, snapshot: snapshot,
                     analysis: analysis, permitCurrent: permitCurrent)
@@ -65,18 +125,26 @@ struct AllianceStrategyView: View {
                 }
                 return copy
             }
+            let pilot = testAcceptedPicks ? acceptedFit(data) : nil
+            let rate = pilot != nil ? 0 : (declineSensitivity ? 0.10 : data.observedDeclineRate ?? 0)
             await results.run(key: calculationKey) {
                 try await AllianceStrategy.prepare(analysis, teams: field, us: team, captains: captains,
                     slots: slots(data), absent: absent, finalRanks: data.finalRanks, assumeNoAwards: assumeNoAwards,
                     simulateAdvancement: !data.division && AdvancementRules.EventLevel(event.typeName) != .other,
-                    declineRate: declineSensitivity ? 0.10 : data.observedDeclineRate ?? 0)
+                    declineRate: rate, history: data.history, acceptedFit: pilot)
             }
         }
     }
 
     private var calculationKey: String {
         let eligibility = eligibilityOverrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
-        return "\(source.value != nil)/\(source.retry)/\(overrideSlots)/\(assumeNoAwards)/\(assumeUnknownEligible)/\(declineSensitivity)/\(eligibility)/\(absent.sorted())/\(results.retry)"
+        return "\(team)/\(testAcceptedPicks)/\(source.value != nil)/\(source.retry)/\(overrideSlots)/\(assumeNoAwards)/\(assumeUnknownEligible)/\(declineSensitivity)/\(eligibility)/\(absent.sorted())/\(results.retry)"
+    }
+
+    private func acceptedFit(_ data: StrategyEventData) -> AcceptedPartnerFit? {
+        guard data.finalRanks, !data.division,
+              Set(DraftFeatures.estimates(analysis.ratings, .opr).keys) == Set(data.teams.map(\.team)) else { return nil }
+        return AcceptedPartnerFit.eligible(season: season, event: event, captains: data.captains, cutoff: analysis.cutoff)
     }
 
     private func slots(_ data: StrategyEventData) -> Int? {
@@ -86,6 +154,12 @@ struct AllianceStrategyView: View {
 
     @ViewBuilder
     private func configuration(_ data: StrategyEventData) -> some View {
+        if acceptedFit(data) != nil {
+            Section("Experimental draft") {
+                Toggle("Use DECODE + BIOBUZZ picks", isOn: $testAcceptedPicks).glassRow(interactive: true)
+                Text("Models completed partnerships using rank and OPR. Declined offers are unknown, so this scenario skips separate decline adjustments.").font(.footnote).glassRow()
+            }
+        }
         Section("Advancement") {
             if let allocation = data.allocation {
                 LabeledContent("Advancement spots · FIRST", value: allocation.slots.formatted()).glassRow()
@@ -120,8 +194,12 @@ struct AllianceStrategyView: View {
             DisclosureGroup("Scenario assumptions") {
                 Toggle("Assume no additional judged awards", isOn: $assumeNoAwards)
                 Toggle("Treat unverified teams as eligible", isOn: $assumeUnknownEligible)
-                Toggle("Test a 10% invitation decline rate", isOn: $declineSensitivity)
-                if let rate = data.observedDeclineRate {
+                if !testAcceptedPicks || acceptedFit(data) == nil {
+                    Toggle("Test a 10% invitation decline rate", isOn: $declineSensitivity)
+                }
+                if testAcceptedPicks && acceptedFit(data) != nil {
+                    Text("The experimental scenario models accepted picks directly.")
+                } else if let rate = data.observedDeclineRate {
                     Text("Earlier FIRST draft logs: \(data.historicalInvitations) recorded invitation decisions. Observed decline rate \(percent(rate)).")
                 } else {
                     Text("Insufficient prior draft records to estimate acceptance behavior. Base scenarios assume invited teams accept. The decline stress test applies the same rate to each eligible team.")
@@ -146,6 +224,75 @@ struct AllianceStrategyView: View {
     }
 
     @ViewBuilder
+    private func preferenceDetails(_ report: AllianceStrategy.Report, data: StrategyEventData) -> some View {
+        Section("How captains choose") {
+            if report.usesAcceptedFit {
+                Label("Accepted picks · Experimental", systemImage: "flask")
+                Text("64 partnerships across 11 DECODE and 5 BIOBUZZ qualifiers. We compare the remaining teams after each pairing. Draft order still follows qualification rank.")
+                DisclosureGroup("Rank and OPR effects") {
+                    LabeledContent("OPR odds multiplier", value: multiplier(AcceptedPartnerFit.weights[1]))
+                    LabeledContent("Rank odds multiplier", value: multiplier(AcceptedPartnerFit.weights[0]))
+                    Text("Each multiplier describes the change in relative odds of pairing for a ten percentile point improvement, holding the other input fixed.")
+                }
+                DisclosureGroup("Test on six later BIOBUZZ events") {
+                    Text("The model placed 18 of 24 partners in the top three and 7 first. Rank alone placed 16 in the top three and 8 first. This small test cannot establish individual captain preferences.")
+                }
+            } else if let fit = report.learned {
+                let metric = fit.weights.count == 5 && !report.usesContext ? "Rank + OPR" : fit.selected
+                LabeledContent("Invitation model", value: metric)
+                Text("\(fit.trainingTurns) invitations at \(fit.trainingEvents) comparable tournaments worldwide through \(fit.through). The model compares available teams at each pick.")
+                LabeledContent("BIOBUZZ events", value: String(fit.trainingEvents - fit.priorEvents))
+                if fit.priorEvents > 0 {
+                    LabeledContent("DECODE events", value: String(fit.priorEvents))
+                }
+                if report.usesContext {
+                    Text("The model also uses relative autonomous and TeleOp strengths, differences between robots’ scoring profiles and the consistency of their alliance scores.")
+                } else if fit.weights.count == 5 {
+                    Text("Some phase or consistency data is missing. This event uses the two main predictors only.")
+                }
+                DisclosureGroup("OPR versus qualification rank") {
+                    LabeledContent("OPR odds multiplier", value: multiplier(fit.weights[1]))
+                    LabeledContent("Rank odds multiplier", value: multiplier(fit.weights[0]))
+                    Text("For a ten percentile point improvement with other inputs held constant, each multiplier describes the change in invitation odds against the same alternatives. A value of 1× means no change. Draft order still follows qualification rank.")
+                }
+                DisclosureGroup("Tests on later tournaments") {
+                    Text("\(fit.validation.turns) invitations across \(fit.validation.events) later BIOBUZZ events. Lower log loss means better predictions.")
+                    if fit.bootstrap {
+                        Text("Early-season check. We tested a DECODE fit on BIOBUZZ before refitting with both seasons.")
+                    }
+                    if let current = fit.currentOnly {
+                        LabeledContent("BIOBUZZ alone · loss", value: metricText(current.logLoss))
+                        LabeledContent("Transfer test · loss", value: metricText(fit.validation.logLoss))
+                    }
+                    LabeledContent("Rank only · loss", value: metricText(fit.rankOnly.logLoss))
+                    LabeledContent("OPR only · loss", value: metricText(fit.oprOnly.logLoss))
+                    LabeledContent("Rank + OPR · loss", value: metricText(fit.combined.logLoss))
+                    if let rich = fit.enriched {
+                        LabeledContent("With scoring profiles · loss", value: metricText(rich.logLoss))
+                    }
+                    LabeledContent("Selected model · top pick", value: percent(fit.validation.top1))
+                    LabeledContent("Among top three", value: percent(fit.validation.top3))
+                    LabeledContent("Top-pick calibration error", value: percent(fit.validation.calibrationError))
+                    Text("These results measure choices across events. They do not establish an individual captain’s preferences.")
+                }
+            } else {
+                Label("Scenario fallback", systemImage: "info.circle")
+                Text(data.finalRanks ? "No validated OPR model is available for this field and cutoff, or some teams lack usable OPR." : "The learned model requires final qualification standings.")
+                Text(report.historicalDraft ? "Rank preferences come from earlier comparable drafts." : "Limited draft history. The rank assumption adds one unit of log odds per ten percentile points.")
+                Text("OPR, phase scoring, skill, projected pair score, consistency and fit adjust the scenario. Their effects are assumptions.")
+            }
+        }
+    }
+
+    private func multiplier(_ coefficient: Double) -> String {
+        exp(coefficient / 10).formatted(.number.precision(.fractionLength(2))) + "×"
+    }
+
+    private func metricText(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(3)))
+    }
+
+    @ViewBuilder
     private func position(_ data: StrategyEventData, rank: Int) -> some View {
         Section("Our selection position") {
             LabeledContent(data.finalRanks ? "Final qualification rank · FIRST" : "Qualification rank · FIRST",
@@ -154,6 +301,13 @@ struct AllianceStrategyView: View {
             if let report = results.value, let own = report.ourProfile {
                 DisclosureGroup("Competitive profile") {
                     LabeledContent("OPR", value: decimal(own.opr))
+                    if let schedule = report.schedule {
+                        LabeledContent("Event OPR rank", value: points(schedule.oprRank))
+                        LabeledContent("Average partner OPR", value: decimal(schedule.partnerOPR))
+                        LabeledContent("Average opponent OPR", value: decimal(schedule.opponentOPR))
+                        Text("Schedule estimates use \(schedule.samples) of \(schedule.matches) matches. Each rating excludes the match being assessed. Schedule strength alone cannot explain a team’s rank.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     LabeledContent("Autonomous OPR", value: decimal(own.autoOPR))
                     LabeledContent("TeleOp OPR", value: decimal(own.teleopOPR))
                     LabeledContent("TrueSkill performance", value: decimal(own.skill?.mean))
@@ -167,7 +321,7 @@ struct AllianceStrategyView: View {
                 LabeledContent("Most frequent captain turn", value: points(report.typicalTurn)).glassRow()
                 LabeledContent("Typical partner projection", value: points(report.baselinePickScore)).glassRow()
                 if report.captained == 0 {
-                    Text("Focus on captains who invite your team in the simulated drafts.").glassRow()
+                    Text("Focus on captains who pick your team in the simulated drafts.").glassRow()
                 }
             }
         }
@@ -177,80 +331,215 @@ struct AllianceStrategyView: View {
     private func options(_ data: StrategyEventData, _ report: AllianceStrategy.Report) -> some View {
         let recommendations = analysis.ranking(anchor: team, candidates: report.options.map(\.id))
         let byTeam = recommendations.reduce(into: [Int: AllianceSelection.Recommendation]()) { $0[$1.id] = $1 }
-        let ranked = sorted(report.options, objective: objective, byTeam: byTeam, turns: report.captained, trials: report.trials)
-        Section("Strategic comparison") {
-            if let best = recommendations.filter({ $0.expected != nil }).max(by: { ($0.expected ?? 0) < ($1.expected ?? 0) }) {
-                summary("Theoretical scoring leader", best.id)
-            }
-            if report.trials > 0 {
-                if let realistic = sorted(report.options, objective: .realistic, byTeam: byTeam,
-                    trials: report.trials).first, realistic.attainable > 0 {
-                    summary("Best realistic pairing", realistic.id)
-                    Text("Favors scoring strength among partners within 10 percentage points of the highest draft reach.")
-                        .font(.footnote).glassRow()
-                }
-                if let available = sorted(report.options, objective: .available, byTeam: byTeam, turns: report.captained).first, available.available > 0 {
-                    summary("Best option at our turn", available.id)
-                }
-                if let regional = sorted(report.options, objective: .regional, byTeam: byTeam).first, regional.ourAdvancement != nil {
-                    summary("Best conditional advancement", regional.id)
-                }
-                Picker("Recommendation objective", selection: $objective) {
-                    ForEach(Objective.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.glassRow(interactive: true)
-            }
-            if report.trials == 0 {
-                Text("Insufficient match evidence for draft frequencies.").glassRow()
+        let candidates = report.options.filter { !absent.contains($0.id) }
+        let ranked = sorted(candidates, objective: objective, byTeam: byTeam)
+        if report.trials == 0 {
+            Text("Insufficient match evidence for draft estimates.").glassRow()
+        } else {
+            outreach(report, data: data, byTeam: byTeam)
+            Picker("Partners", selection: $objective) {
+                ForEach(Objective.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).glassRow(interactive: true)
+            if objective == .available && report.captained == 0 {
+                Text("No captain turns in these drafts. Try Most likely for possible partners.").glassRow()
+            } else if objective == .regional && report.baseline == nil {
+                Text("Advancement needs a known allocation, eligibility and enough performance data. Check Strategy settings.").glassRow()
             } else {
-                Text("Draft percentages are frequencies across \(report.trials) simulated scenarios. They depend on ranking, scoring, compatibility and decline assumptions. Captain-specific likelihood has insufficient evidence for calibration.")
-                    .font(.footnote).glassRow()
-            }
-            if !report.completeAwards && !assumeNoAwards {
-                Text("Judged awards are incomplete. Points include a possible award range, and advancement odds are unavailable.").glassRow()
-            }
-            if !report.completeEligibility {
-                Text("Eligibility is incomplete. Verify home region, earlier advancement, and the first three entry-level events, or enter scenario assumptions.")
-                    .font(.footnote).glassRow()
-            }
-            if permitCurrent && data.finalRanks {
-                Text("This is a conditional replay using current published data. Use Decision cutoff to restrict inputs to what was recorded earlier.")
-                    .font(.footnote).glassRow()
-            }
-        }
-        Section("Partner availability and advancement") {
-            Text("Advancement is conditional on forming the alliance. What-if estimates assume the higher-ranked team gets a captain turn. The model uses a neutral estimate for opponents with sparse data.")
-                .font(.footnote).glassRow()
-            if assumeNoAwards || assumeUnknownEligible {
-                Text(assumptionSummary).font(.footnote).glassRow()
-            }
-            ForEach(ranked) { option in
-                partner(option, report: report, data: data, recommendation: byTeam[option.id])
+                ForEach(ranked) { option in
+                    Button { selected = option } label: {
+                        partnerLabel(option, report: report, data: data, recommendation: byTeam[option.id])
+                    }.buttonStyle(.plain).glassRow(interactive: true)
+                }
             }
         }
     }
 
-    private var assumptionSummary: String {
-        var assumptions: [String] = []
-        if assumeNoAwards { assumptions.append("no unannounced award points") }
-        if assumeUnknownEligible { assumptions.append("teams with unverified eligibility can advance") }
-        return "Scenario assumes " + assumptions.joined(separator: " and ") + "."
+    /// Official lineups are display-only. A missing or partial report
+    /// cannot rule out captaincy, and must not influence simulated picks.
+    private func actualRole(_ id: Int, data: StrategyEventData) -> String? {
+        guard permitCurrent, data.finalRanks, let alliances = data.actualAlliances,
+              alliances.count == data.captains, alliances.allSatisfy({ $0.partner != nil }) else { return nil }
+        if let lineup = alliances.first(where: { $0.lead == id }) {
+            return "Captained alliance \(lineup.number)"
+        }
+        if let lineup = alliances.first(where: { $0.partner == id }) {
+            return "Picked by \(String(lineup.lead)) for alliance \(lineup.number)"
+        }
+        return "Did not captain or join a playoff alliance"
     }
 
-    private func summary(_ title: String, _ team: Int) -> some View {
-        LabeledContent(title, value: name(team)).glassRow()
+    private func conversation(_ recommendation: AllianceSelection.Recommendation?) -> String {
+        if let category = recommendation?.auto?.filled.first {
+            return "Compare autonomous paths for \(category). Your scoring profiles look complementary."
+        }
+        if let category = recommendation?.teleop?.filled.first {
+            return "Discuss how to split \(category) in TeleOp. The model sees complementary strengths."
+        }
+        if let category = recommendation?.auto?.overlap.first {
+            return "Check for overlapping autonomous paths around \(category)."
+        }
+        if let category = recommendation?.teleop?.overlap.first {
+            return "Ask how you could share \(category) opportunities in TeleOp."
+        }
+        return "Compare autonomous routes and ask what scoring role they need."
+    }
+
+    @ViewBuilder
+    private func outreach(_ report: AllianceStrategy.Report, data: StrategyEventData,
+                          byTeam: [Int: AllianceSelection.Recommendation]) -> some View {
+        let contacts = report.outreach(byTeam: byTeam)
+        if let first = contacts.first {
+            DisclosureGroup {
+                if let role = actualRole(team, data: data) {
+                    Text("Your result · FIRST · \(role)").font(.subheadline.weight(.medium))
+                }
+                ForEach(contacts) { option in
+                    Button { selected = option } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(name(option.id)).font(.headline)
+                            let contact = option.contact(trials: report.trials)
+                            Text(contact?.rawValue ?? "").font(.subheadline.weight(.medium))
+                            if contact == .scout {
+                                Text("You picked them in \(option.wePicked) of \(report.trials) drafts. Scout their robot before your turn.")
+                            } else {
+                                Text("They led \(option.captained) times and \(report.usesAcceptedFit ? "picked" : "invited") you in \(option.offered) of \(report.trials) drafts.")
+                                if let ours = report.schedule?.oprRank, let seed = report.ourProfile?.rank, ours < seed {
+                                    Text("Mention your scoring contribution. Your event OPR ranks #\(ours), ahead of your #\(seed) qualification finish.")
+                                }
+                                if contact == .potential {
+                                    Text("An earlier captain joining another alliance could move them up. Introduce yourself before the draft.")
+                                }
+                            }
+                            Text(conversation(byTeam[option.id]))
+                            if let role = actualRole(option.id, data: data) {
+                                Text("FIRST · \(role)").fontWeight(.medium).foregroundStyle(.secondary)
+                            }
+                        }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                if report.unpaired > (report.options.map(\.paired).max() ?? 0) {
+                    Text("Talk to several teams while scouting. No invitation is guaranteed.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Who to talk to", systemImage: "bubble.left.and.bubble.right").font(.subheadline.bold())
+                    Text(name(first.id) + " · " + (first.contact(trials: report.trials)?.rawValue ?? ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.glassRow(interactive: true)
+        }
+    }
+
+    private func status(_ report: AllianceStrategy.Report, data: StrategyEventData) -> String {
+        var labels = [permitCurrent && data.finalRanks ? "Replay" : "Scenarios"]
+        labels.append(report.usesAcceptedFit ? "experimental picks" : report.learned == nil ? "draft fallback" : "learned picks")
+        if report.completeAwards { labels.append("published awards") }
+        else if assumeNoAwards { labels.append("no new awards") }
+        else { labels.append(report.historicalAwards ? "history-weighted awards" : "equal award chances") }
+        if assumeUnknownEligible && data.teams.contains(where: { $0.eligible == nil && eligibilityOverrides[$0.team] == nil }) {
+            labels.append("unknowns eligible")
+        }
+        if data.allocation == nil && slots(data) != nil { labels.append("manual slots") }
+        return labels.joined(separator: " · ")
+    }
+
+    private func advancementLabel(_ option: AllianceStrategy.Option) -> String {
+        if (1..<20).contains(option.qualificationScenarios) {
+            let count = option.ourCertain == option.ourPossible ? String(option.ourCertain) : "\(option.ourCertain)–\(option.ourPossible)"
+            return "\(count) of \(option.qualificationScenarios) · sparse"
+        }
+        return probability(option.ourAdvancement)
+    }
+
+    private func partnerLabel(_ option: AllianceStrategy.Option, report: AllianceStrategy.Report, data: StrategyEventData,
+                              recommendation: AllianceSelection.Recommendation?) -> some View {
+        let better = (data.ranks[option.id]?.rank ?? Int.max) < (data.ranks[team]?.rank ?? 0)
+        let tier = option.tier(trials: report.trials, captained: report.captained, betterRank: better)?.rawValue
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(name(option.id)).font(.headline)
+                Spacer()
+                Text(tier ?? "Unknown").font(.caption.weight(.semibold)).foregroundStyle(.indigo)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            Text("Paired \(frequency(option.paired, report.trials)) · Attainable \(frequency(option.attainable, report.trials)) · Score \(points(recommendation?.expected))")
+                .font(.caption).foregroundStyle(.secondary)
+            Text((option.usesAlternatePairing ? "What-if advancement " : "Advance if paired ") + advancementLabel(option))
+                .font(.subheadline.weight(.medium))
+            if objective == .regional && option.qualificationScenarios > 0 {
+                Text("Change vs baseline · \(decimal(100 * Double(option.advancementGain) / Double(report.trials))) percentage points")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.contentShape(Rectangle())
     }
 
     @ViewBuilder
     private func partner(_ option: AllianceStrategy.Option, report: AllianceStrategy.Report, data: StrategyEventData,
                          recommendation: AllianceSelection.Recommendation?) -> some View {
         let rank = data.ranks[option.id]?.rank
-        let better = rank.map { $0 < (data.ranks[team]?.rank ?? $0) } ?? false
-        let assessment = option.tier(trials: report.trials, captained: report.captained, betterRank: better)?.rawValue
-        DisclosureGroup {
+        let details = option.details
+        Section("Captain opportunities · Simulated") {
+            if let role = actualRole(option.id, data: data) {
+                LabeledContent("Actual result · FIRST", value: role)
+            }
+            DisclosureGroup {
+                LabeledContent("Captain", value: frequency(option.captained, report.trials))
+                LabeledContent("Promoted to captain", value: frequency(option.promoted, report.trials))
+                LabeledContent("Most frequent seed as captain", value: points(option.typicalSeed))
+                if option.captained > 0 {
+                    if !report.usesAcceptedFit {
+                        LabeledContent("Invites us when captain", value: "\(frequency(option.offered, option.captained)) · \(option.offered) of \(option.captained)")
+                    }
+                    LabeledContent("Picks us when captain", value: "\(frequency(option.pickedUs, option.captained)) · \(option.pickedUs) of \(option.captained)")
+                }
+                LabeledContent("We picked them", value: "\(frequency(option.wePicked, report.trials)) · \(option.wePicked) of \(report.trials)")
+                LabeledContent("They picked us", value: "\(frequency(option.pickedUs, report.trials)) · \(option.pickedUs) of \(report.trials)")
+                Text(report.usesAcceptedFit ? "Experimental scenarios count completed pairings only." : "Invitations include declines. Picks count only accepted invitations in ordinary drafts.").font(.caption)
+            } label: {
+                LabeledContent(report.usesAcceptedFit ? "Picks us across all drafts" : "Invites us across all drafts", value: invitation(option, report: report))
+            }
+        }
+        Section(option.usesAlternatePairing ? "Hypothetical pairing" : "Advancement if paired") {
+            Text(status(report, data: data)).font(.caption)
+            LabeledContent("Baseline", value: probability(report.baseline))
+            LabeledContent("With this partner", value: advancementLabel(option))
+            LabeledContent("Qualification", value: range(AllianceStrategy.Option.range(details.qualification)))
+            LabeledContent("Alliance selection", value: range(AllianceStrategy.Option.range(details.selection)))
+            LabeledContent("Playoffs", value: range(AllianceStrategy.Option.range(details.playoff)))
+            if !details.awards.isEmpty {
+                LabeledContent("Mean judged award points", value: decimal(Double(details.awards.reduce(0, +)) / Double(details.awards.count)))
+            }
+            LabeledContent("Total points", value: range(AllianceStrategy.Option.range(details.totals)))
+            LabeledContent("Eligible position", value: range(AllianceStrategy.Option.range(details.positions)))
+            LabeledContent("Rival cutoff points", value: range(AllianceStrategy.Option.range(details.lastSlot)))
+            Text("Middle 80% of \(details.totals.count) scenarios. Small samples can be unstable. Ties may require FIRST tiebreakers.")
+                .font(.caption).foregroundStyle(.secondary)
+            if option.usesAlternatePairing {
+                Text("For this what-if only, the higher-ranked team receives a captain turn and the pair is reserved.")
+            }
+        }
+        if !details.sensitivityCount.isEmpty {
+            Section("Award sensitivity") {
+                ForEach(details.sensitivityCount.keys.sorted(), id: \.self) { points in
+                    let label = points == 0 ? "No award" : points >= 15 ? "Inspire +\(points)" : "Judged +\(points)"
+                    let count = Double(details.sensitivityCount[points] ?? 1)
+                    let low = Double(details.sensitivity[points] ?? 0) / count
+                    let high = Double(details.sensitivityUpper[points] ?? 0) / count
+                    LabeledContent(label, value: probability(low...high))
+                }
+                Text("Share advancing with rival scores held fixed. Ranges reflect unresolved ties. This does not predict an award win.").font(.caption)
+            }
+        }
+        Section("Draft and performance") {
+            Text("Paired counts completed drafts. Attainable also includes opportunities to pick this team yourself.").font(.caption)
+            LabeledContent("Paired in ordinary drafts", value: frequency(option.paired, report.trials))
             LabeledContent("Qualification rank · FIRST", value: points(rank))
+            if let opr = DraftFeatures.estimates(analysis.ratings, .opr)[option.id] {
+                LabeledContent("Partner event OPR", value: decimal(opr))
+            }
             LabeledContent("Available if we captain", value: frequency(option.available, report.trials > 0 ? report.captained : 0))
             LabeledContent("Can select if we captain", value: frequency(option.attainableAtTurn, report.trials > 0 ? report.captained : 0))
-            LabeledContent("Invites our team · Scenarios", value: invitation(option, report: report))
             LabeledContent("Pair attainable · Scenarios", value: frequency(option.attainable, report.trials))
             LabeledContent("Autonomous compatibility", value: recommendation?.auto.map { percent($0.rating) } ?? "Unavailable")
             LabeledContent("TeleOp compatibility", value: recommendation?.teleop.map { percent($0.rating) } ?? "Unavailable")
@@ -258,10 +547,9 @@ struct AllianceStrategyView: View {
             LabeledContent("Projected 80% score range", value: range(recommendation?.expected.flatMap(analysis.neutralRange)))
             LabeledContent(data.division ? "Division title if paired" : "Playoff title if paired",
                 value: frequency(option.playoffTitles, option.playoffScenarios))
-            LabeledContent("Our projected points", value: range(option.ourPoints))
+
             LabeledContent("Partner projected points", value: range(option.partnerPoints))
-            LabeledContent(option.usesAlternatePairing ? "Our advancement · What if paired" : "Our advancement if paired",
-                value: probability(option.ourAdvancement))
+
             LabeledContent("Partner advancement if paired", value: probability(option.theirAdvancement))
             LabeledContent("Partner eligible position", value: range(option.partnerPosition))
             if option.qualificationScenarios > 0 {
@@ -277,45 +565,27 @@ struct AllianceStrategyView: View {
                 Text("This partner finishes in an advancement position more often than your team in these scenarios.")
                     .font(.footnote)
             }
-            if let ours = option.ourAdvancement, let baseline = report.baseline {
-                Text("Your base draft scenario: \(probability(baseline)). With this pairing: \(probability(ours)).")
-                    .font(.footnote)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                LabeledContent(name(option.id), value: assessment ?? "Insufficient evidence")
-                Text("Projected score \(points(recommendation?.expected)) · Attainable \(frequency(option.attainable, report.trials))")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text((option.usesAlternatePairing ? "Advancement · What if paired" : "Advancement if paired")
-                    + ": " + probability(option.ourAdvancement))
-                    .font(.subheadline.weight(.semibold))
-            }
         }
-        .glassRow(interactive: true)
     }
 
     private func sorted(_ options: [AllianceStrategy.Option], objective: Objective,
-                        byTeam: [Int: AllianceSelection.Recommendation], turns: Int = 0, trials: Int = 0) -> [AllianceStrategy.Option] {
-        let highestReach = options.map(\.attainable).max() ?? 0
+                        byTeam: [Int: AllianceSelection.Recommendation]) -> [AllianceStrategy.Option] {
         func value(_ option: AllianceStrategy.Option) -> [Double] {
             let recommendation = byTeam[option.id]
             let performance = Double(recommendation?.expected ?? -1)
             let available = Double(option.available)
             let attainable = Double(option.attainable)
             switch objective {
-            case .realistic:
-                if option.attainable > 0 && (highestReach - option.attainable) * 10 <= trials {
-                    return [1, performance, attainable]
-                }
-                return [0, attainable, performance]
-            case .competitive: return [attainable > 0 ? 1 : 0, performance, attainable]
-            case .available: return [turns > 0 && option.available * 2 >= turns ? 1 : 0, available > 0 ? 1 : 0, performance, available]
+            case .likely: return [Double(option.paired), attainable, performance]
+            case .realistic: return [attainable * max(0, performance), attainable]
+            case .competitive: return [performance, attainable]
+            case .available: return [Double(option.attainableAtTurn) * max(0, performance), available]
             case .balanced:
                 let coverage = [recommendation?.auto?.rating, recommendation?.teleop?.rating].compactMap { $0 }
                 return [attainable > 0 ? 1 : 0, coverage.count == 2 ? (coverage.min() ?? 0) : -1,
                         recommendation?.consistency ?? -1, attainable, performance]
             case .regional:
-                return [option.ourAdvancement?.lowerBound ?? -1, attainable, performance]
+                return [option.qualificationScenarios > 0 ? 1 : 0, Double(option.advancementGain), Double(option.ourCertain), attainable]
             }
         }
         return options.sorted {

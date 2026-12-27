@@ -51,7 +51,7 @@ private func schedule(
 
 @main
 struct AllianceChecks {
-    static func main() throws {
+    static func main() async throws {
         let rows = schedule()
         let analysis = try AllianceSelection(rows, season: 2025, event: "TEST", cutoff: decision)
         let candidates = [1, 2, 3, 3, 90]
@@ -174,8 +174,12 @@ struct AllianceChecks {
         let archived = try AllianceSelection([], season: 2025, event: "TEST", cutoff: decision, checkpoints: checkpoints)
         check(archived.matches == 96 && archived.residualCount >= 12, "Earlier snapshots enable real pre-match residuals")
         print("PASS alliance ranking, score weights, coverage, sparsity, 1v1/2v2, simulations, replacement, uncertainty, stability and cutoff checks")
-        try fixture()
+        try await fixture()
         try StrategyChecks.run()
+        try LearningChecks.run()
+        try AcceptedDraftChecks.run()
+        try PublicationChecks.run()
+        try OutreachChecks.run()
     }
 
     private static func require<T>(_ value: T?, _ message: String) throws -> T {
@@ -192,7 +196,7 @@ struct AllianceChecks {
         let details: [FTCScoreDetails]
     }
 
-    private static func fixture() throws {
+    private static func fixture() async throws {
         let path = CommandLine.arguments[1]
         let savedEvents = try JSONDecoder().decode([SavedEvent].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         let saved = try require(savedEvents.first { $0.season == 2026 && !$0.details.isEmpty }, "Saved FIRST event")
@@ -229,6 +233,23 @@ struct AllianceChecks {
         } }, "Fixture with a supported lineup")
         check(after.matchup(red: game.red, blue: game.blue) != nil && after.residualCount == 0,
             "An official payload supports a contemporary estimate but supplies no recorded pre-match errors")
+        let ranks = [12635, 9614, 18715, 22994, 26713, 38834, 19896, 31579, 7641, 31785,
+                     26121, 25690, 18340, 30450, 20373, 16481, 24409, 31902, 36417, 27479]
+        let teams = ranks.enumerated().map { AllianceStrategy.TeamInput(team: $0.element, rank: $0.offset + 1, eligible: true) }
+        let report = try await AllianceStrategy.prepare(after, teams: teams, us: 7641, captains: 4, slots: 5, absent: [],
+            finalRanks: true, assumeNoAwards: false, simulateAdvancement: true, declineRate: 0)
+        let hyperion = try require(report.options.first { $0.id == 9614 }, "San Jose second seed")
+        let most = try require(report.options.max { $0.paired < $1.paired }, "Most frequent ordinary pick")
+        print("San Jose draft scenarios: Hyperion", hyperion.paired, "leading partner", most.id, most.paired,
+              "unpaired", report.unpaired, "of", report.trials)
+        check(hyperion.paired < most.paired && hyperion.attainable < most.attainable,
+            "Early invitations reduce Hyperion availability without supplying the actual picks")
+        check(report.options.reduce(report.unpaired) { $0 + $1.paired } == report.trials,
+            "Ordinary pairing outcomes include unpaired trials exactly once")
+        check(most.details.sensitivityCount[12] != nil && most.details.totals.count == most.paired,
+            "Reach Award sensitivity and point breakdown use supported trials")
+        try await FeatureChecks.run(event: saved.event, matches: saved.matches,
+            details: saved.details.first { $0.level == .qualification }, ranks: ranks, analysis: after, report: report)
         print("PASS completed-event default and strict cutoff using saved San Jose #1 QT qualifications")
     }
 }

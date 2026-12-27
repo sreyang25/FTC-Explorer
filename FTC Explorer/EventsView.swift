@@ -146,7 +146,7 @@ struct EventsView: View {
 struct EventDetailView: View {
     let event: FTCEvent
     let season: Int
-    private enum Tab: String, CaseIterable { case matches = "Matches", rankings = "Rankings", details = "Details" }
+    private enum Tab: String, CaseIterable { case matches = "Matches", rankings = "Rankings", awards = "Awards", details = "Details" }
     private enum Feed: String, CaseIterable { case qualification = "Quals", playoff = "Playoffs", results = "Results" }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = Tab.matches
@@ -160,7 +160,37 @@ struct EventDetailView: View {
     @State private var ranks = CompetitionLoad<[FTCRanking]>()
     private let store = CompetitionStore.shared
 
+    @State private var selecting: Bool
+    @State private var opened: Bool
+
+    init(event: FTCEvent, season: Int, selection: Bool = false, awards: Bool = false) {
+        self.event = event
+        self.season = season
+        _selecting = State(initialValue: selection)
+        _opened = State(initialValue: selection)
+        _tab = State(initialValue: awards ? .awards : .matches)
+    }
+
     var body: some View {
+        ZStack {
+            details.opacity(selecting ? 0 : 1).allowsHitTesting(!selecting).accessibilityHidden(selecting)
+            if opened {
+                SelectionWorkspace(event: event, season: season, active: selecting)
+                    .opacity(selecting ? 1 : 0).allowsHitTesting(selecting).accessibilityHidden(!selecting)
+            }
+        }
+        .navigationTitle(selecting ? event.title : event.code)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Event") { selecting = false }.accessibilityLabel("Return to event details")
+                }
+            }
+        }
+    }
+
+    private var details: some View {
         VStack(spacing: 0) {
             if tab == .matches { teamSearchBar }
             eventList
@@ -177,8 +207,6 @@ struct EventDetailView: View {
             .padding(.top, 52)
             .padding(.horizontal, 16)
         }
-        .navigationTitle(event.code)
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(tab)/\(feed)/\(games.retry)") {
             guard tab == .matches else { return }
             await games.run(key: feed.rawValue) { try await loadMatches(feed) }
@@ -215,6 +243,16 @@ struct EventDetailView: View {
     private var eventList: some View {
         List {
             EventLabel(event: event).glassRow()
+            Button {
+                isTeamSearchFocused = false
+                opened = true
+                selecting = true
+            } label: {
+                Label("Alliance Selection", systemImage: "person.2.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .listRowBackground(Color.clear)
             Picker("Event section", selection: $tab) {
                 ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -224,6 +262,7 @@ struct EventDetailView: View {
             switch tab {
             case .matches: matchRows
             case .rankings: rankingRows
+            case .awards: EventAwardsView(event: event, season: season, rankings: ranks.value ?? [])
             case .details:
                 Section("Event details") {
                     VStack(spacing: 14) {

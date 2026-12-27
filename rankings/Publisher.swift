@@ -24,13 +24,14 @@ struct Server: Sendable {
         self.token = token
     }
 
-    private func send(_ path: String, body: Data? = nil) async throws -> Data {
+    func send(_ path: String, body: Data? = nil) async throws -> Data {
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL,
               url.host == base.host else { throw PublicationError.configuration }
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.setValue(ProjectEndpoint.publishableKey, forHTTPHeaderField: "apikey")
         if let body {
-            guard path == "/rest/v1/rpc/ftc_publish" else { throw PublicationError.configuration }
+            guard path == "/rest/v1/rpc/ftc_publish" || path == "/rest/v1/rpc/ftc_publish_drafts"
+            else { throw PublicationError.configuration }
             request.setValue(token, forHTTPHeaderField: "x-ftc-publisher")
             request.httpMethod = "POST"
             request.httpBody = body
@@ -65,7 +66,7 @@ struct Server: Sendable {
         try await send("/rest/v1/rpc/ftc_publish", body: JSONEncoder().encode(command))
     }
 
-    func fetch(_ code: String, season: Int) async throws -> EventResult {
+    func qualifications(_ code: String, season: Int) async throws -> ([FTCMatch], FTCScoreDetails?) {
         guard code.range(of: #"\A[A-Z0-9]{3,32}\z"#, options: .regularExpression) != nil
         else { throw PublicationError.invalidResponse(code) }
         let path = "/functions/v1/ftc-api?season=\(season)&eventCode=\(code)&level=qual&resource="
@@ -73,7 +74,7 @@ struct Server: Sendable {
         do {
             results = try await read(path + "matches")
         } catch PublicationError.http(404, _) {
-            return EventResult(season: season, code: code, checked: .now, samples: [:])
+            return ([], nil)
         }
         guard results.season == season, results.eventCode.uppercased() == code,
               results.level == .qualification else { throw PublicationError.invalidResponse(code) }
@@ -89,8 +90,13 @@ struct Server: Sendable {
                 // FIRST may publish match results before the component breakdown.
             }
         }
+        return (results.matches, breakdown)
+    }
+
+    func fetch(_ code: String, season: Int) async throws -> EventResult {
+        let (matches, breakdown) = try await qualifications(code, season: season)
         let samples = await EventRatings.worldwideSamples(season: season, eventCode: code,
-                                                        matches: results.matches, breakdown: breakdown)
+                                                         matches: matches, breakdown: breakdown)
         return EventResult(season: season, code: code, checked: .now, samples: samples)
     }
 
@@ -169,6 +175,10 @@ struct Publisher {
         let input = env["RANKING_SEASON"] ?? ""
         let season = Int(input)
         guard input.isEmpty || (2019...9999).contains(season ?? 0) else { throw PublicationError.configuration }
+        #if DRAFT_PUBLISHER
+        try await Server().updateDrafts(requested: season, force: env["REBUILD"] == "true")
+        #else
         try await Server().update(requested: season, force: env["REBUILD"] == "true")
+        #endif
     }
 }

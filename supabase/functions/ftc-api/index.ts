@@ -34,9 +34,11 @@ Deno.serve(async (req: Request) => {
     matches: ["eventCode", "level"],
     scores: ["eventCode", "level"],
     rankings: ["eventCode"],
+    awards: ["eventCode"],
     advancement: ["eventCode"],
     advancementPoints: ["eventCode"],
     advancementSource: ["eventCode"],
+    alliances: ["eventCode"],
     allianceSelection: ["eventCode"],
     eventTeams: ["eventCode", "page"],
   };
@@ -109,9 +111,11 @@ Deno.serve(async (req: Request) => {
     let path = resource;
     switch (resource) {
       case "eventTeams": path = "teams"; break;
+      case "awards": path = `awards/${code}`; break;
       case "advancement": path = `advancement/${code}`; break;
       case "advancementPoints": path = `advancement/${code}/points`; break;
       case "advancementSource": path = `advancement/${code}/source`; break;
+      case "alliances": path = `alliances/${code}`; break;
       case "allianceSelection": path = `alliances/${code}/selection`; break;
       case "schedule": path = `schedule/${code}/${tournament}/hybrid`; break;
       case "scores": path = `scores/${code}/${tournament}`; break;
@@ -143,7 +147,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "FIRST competition request failed", status }, mapped);
     }
 
-    if (["advancement", "advancementPoints", "advancementSource", "allianceSelection", "eventTeams"].includes(resource)) {
+    if (["awards", "advancement", "advancementPoints", "advancementSource", "alliances", "allianceSelection", "eventTeams"].includes(resource)) {
       const body = await response.text();
       const data = body.trim() ? JSON.parse(body) : null;
       if (data !== null) {

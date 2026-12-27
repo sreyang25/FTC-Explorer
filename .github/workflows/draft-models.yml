@@ -1,0 +1,40 @@
+name: Learn FTC alliance selections
+on:
+  schedule:
+    - cron: '43 8 * * *'
+  workflow_dispatch:
+    inputs:
+      season:
+        description: '2026 trains on DECODE and BIOBUZZ. 2025 only prepares DECODE checkpoints.'
+        type: choice
+        default: '2026'
+        options:
+          - '2026'
+          - '2025'
+      rebuild:
+        description: 'Recheck all completed events'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: publish-ftc-draft-models
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh rankings/build.sh "$RUNNER_TEMP/ftc-drafts" drafts
+      - name: Learn and evaluate draft preferences from completed tournaments
+        env:
+          RANKINGS_PUBLISHER_TOKEN: ${{ secrets.RANKINGS_PUBLISHER_TOKEN }}
+          RANKING_SEASON: ${{ inputs.season || '2026' }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: '"$RUNNER_TEMP/ftc-drafts"'

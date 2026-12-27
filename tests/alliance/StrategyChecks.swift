@@ -105,6 +105,13 @@ enum StrategyChecks {
         let official = AdvancementStanding(team: 7641, qualification: rules.qualification(rank: 9, field: 20)!,
             selection: rules.selection(.accepted(3)), playoff: rules.playoff(playoff[3]!), awards: 12)
         verify(official.total == 50, "Reproduce San Jose #1's published 50 points for team 7641")
+        let rivals = (1...4).map { AdvancementStanding(team: $0, qualification: 14, selection: 20, playoff: 20, awards: 0) }
+            + [AdvancementStanding(team: 5, qualification: 11, selection: 19, playoff: 20, awards: 0)]
+        verify(official.position(against: rivals, awardPoints: 12) == 5...5
+            && official.position(against: rivals, awardPoints: 0) == 6...6,
+            "A judged award can win the last available place on tiebreak at a five-slot tournament")
+        verify(tied[0].position(against: tied, awardPoints: tied[0].awards) == 1...2,
+            "Sensitivity preserves unresolved ties")
         let reports = ["<td>5 teams advance to <a>NorCal Regional Championship</a></td>",
             "<td>2 teams advance to <a>NorCal Regional Championship</a></td>"]
         verify(reports.map { StrategyEventData.publishedAllocation($0)?.slots } == [5, 2]
@@ -143,7 +150,7 @@ enum StrategyChecks {
         let hypothetical = try AllianceStrategy.simulate(input, trials: 40)
         verify(hypothetical.options.allSatisfy { $0.ourAdvancement != nil },
             "Each supported pairing receives a conditional chance when slots are known")
-        verify(hypothetical.options.contains { $0.usesAlternatePairing && $0.attainable == 0 },
+        verify(hypothetical.options.contains { $0.usesAlternatePairing && $0.attainable == 0 && $0.theirAdvancement != nil && $0.partnerPoints != nil },
             "What-if advancement odds do not inflate draft attainability")
         let crossed = (1...12).map { number -> AllianceStrategy.TeamInput in
             .init(team: number, rank: number, remaining: 0,
@@ -164,6 +171,44 @@ enum StrategyChecks {
         let strongFit = balanced.options.first { $0.id == 6 }?.ourAdvancement
         verify((strongFit?.lowerBound ?? 0) > (strongIndividual?.upperBound ?? 1),
             "A lower individual rating with better alliance fit can improve conditional advancement")
+        let awards = try JSONDecoder().decode(FTCAwards.self, from: Data(#"""
+        {"awards":[{"name":"Inspire Award 2nd Place","teamNumber":9614},{"name":"Reach Award","teamNumber":7641},
+        {"name":"Design Award","person":"Individual","teamNumber":7641},{"name":"Winning Alliance - Captain","teamNumber":12635}]}
+        """#.utf8)).awards ?? []
+        verify(awards.count == 4 && awards[0].place == 2 && awards[0].judged == .inspire && awards[1].judged == .reach
+            && awards[2].judged == nil && awards[3].group == .alliance, "FIRST awards separate people, judged placements and alliances")
+        verify([8, 20, 21, 41].map { rules.awardPool(field: $0).count } == [4,9,11,17], "Required Table 6-1 awards by field")
+        var provisional = profiles[0]
+        provisional.officialPoints = tied[0]
+        provisional.awardsFinal = false
+        verify(provisional.awardPoints == nil, "Provisional zero points do not lock judging before results")
+        var entrants = profiles
+        entrants[0].publishedAward = 12
+        entrants[1].home = false
+        entrants[2].previousInspire = true
+        var rng = SelectionRandom(state: 123)
+        for _ in 0..<50 {
+            let distributed = rules.distributeAwards(teams: entrants, weights: [:], random: &rng)
+            verify(distributed[1] == 12 && distributed[2] != 60 && distributed[3] != 60
+                && distributed.values.sorted() == [12,12,12,60], "Award exclusivity, published locks and Inspire eligibility")
+        }
+        var prior = TournamentHistory()
+        for day in 1...10 {
+            let rows = profiles.map { row in
+                AdvancementStanding(team: row.team, qualification: 10,
+                    selection: row.rank <= 2 ? 20 : row.rank <= 4 ? 19 : 0,
+                    playoff: 0, awards: row.rank == 1 ? 60 : row.rank <= 4 ? 12 : 0)
+            }
+            let date = String(format: "2026-11-%02d", day)
+            prior.events.append(.init(start: date, end: date,
+                ranks: Dictionary(uniqueKeysWithValues: profiles.map { ($0.team, $0.rank) }), rows: rows))
+        }
+        verify(prior.rankSlope(field: 8, rules: rules) != nil && prior.awardWeights(field: 8, rules: rules)?[1] ?? 0 > 1,
+            "Chronologically validated repeated recognition and observed rank preferences")
+        verify(prior.awardWeights(field: 30, rules: rules) == nil, "Incomparable fields cannot validate the model")
+        prior.events = Array(prior.events.prefix(2))
+        verify(prior.awardWeights(field: 8, rules: rules) == nil && prior.rankSlope(field: 8, rules: rules) == nil,
+            "Insufficient tournament history uses only scenarios")
         print("PASS strategy rules, official San Jose draft and points regression, availability scenarios, and advancement bounds")
     }
 

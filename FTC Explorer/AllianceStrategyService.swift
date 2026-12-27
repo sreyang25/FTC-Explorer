@@ -13,13 +13,16 @@ extension CompetitionStore {
         async let seasonEvents = try? observedEvents(season: season, team: nil)
         async let standings = try? observedRankings(event.code, season: season)
         async let rawSchedule = try? observedSchedule(event.code, season: season, level: .qualification)
+        async let awardsFeed = try? eventAwards(event.code, season: season)
         async let rawPoints = try? advancementPoints(event.code, season: season)
         async let invitations = try? allianceInvitations(event.code, season: season)
         let listing = visible(await seasonEvents)?.events
         let officialRankings = visible(await standings)?.rankings ?? []
         let schedule = visible(await rawSchedule)?.schedule
+        let currentAwards = visible(await awardsFeed).flatMap { $0 }?.awards ?? []
         let publishedPoints = visible(await rawPoints).flatMap { $0 } ?? []
-        let invitationCount = visible(await invitations).flatMap { $0 }?.selections?.count
+        let selectionRows = visible(await invitations).flatMap { $0 }?.selections
+        let invitationCount = selectionRows?.count
         try Task.checkCancellation()
 
         let parent = event.divisionCode.flatMap { $0.isEmpty ? nil : $0 }
@@ -36,7 +39,7 @@ extension CompetitionStore {
         var allocation = official?.slots.flatMap { slots -> StrategyEventData.Allocation? in
             guard (0...128).contains(slots), slots > 0 || advancingEvent != nil
                     || AdvancementRules.EventLevel(event.typeName) == .other else { return nil }
-            return .init(slots: slots, destination: advancingEvent)
+            return .init(slots: slots, destination: listing?.first { $0.code == advancingEvent }?.title ?? advancingEvent)
         }
         if allocation == nil, permitCurrent { allocation = try? await cachedPublicAllocation(parentCode, season: season) }
 
@@ -68,6 +71,18 @@ extension CompetitionStore {
         let ranks = rankGroups.compactMapValues { $0.count == 1 ? $0.first?.1 : nil }
         let standingsConflict = ranks.count != participants.count || Set(ranks.values.compactMap(\.rank)) != Set(1...max(1, ranks.count))
         let finalRanks = !standingsConflict && qualificationsComplete
+        async let preferenceModel = try? draftPreferences(event: event, season: season,
+            captains: finalRanks && !division ? captains : nil, cutoff: analysis.cutoff)
+        var actualAlliances: [AllianceDraft.Lineup]?
+        if permitCurrent, finalRanks, let captains, !division {
+            let rows = try? await officialAlliances(event.code, season: season).value?.alliances
+            if let rows, !rows.isEmpty {
+                actualAlliances = DraftFeatures.official(rows, captains: captains, participants: participants)
+            } else if let selectionRows {
+                let order = ranks.keys.sorted { (ranks[$0]?.rank ?? 0) < (ranks[$1]?.rank ?? 0) }
+                actualAlliances = DraftFeatures.replay(ranked: order, captains: captains, selections: selectionRows)?.lineups
+            }
+        }
         var scheduledAppearances: [Int: Int] = [:]
         for match in schedule ?? [] {
             for member in match.teams ?? [] where member.surrogate != true {
@@ -193,24 +208,81 @@ extension CompetitionStore {
             try Task.checkCancellation()
             guard let rows = visible(try? await allianceInvitations(prior.code, season: season)).flatMap({ $0 })?.selections else { continue }
             for row in rows {
-                if case .flag(let declined) = row["declined"] {
-                    knownInvitations += 1
-                    if declined { declines += 1 }
+                switch DraftFeatures.action(row) {
+                case .accept: knownInvitations += 1
+                case .decline: knownInvitations += 1; declines += 1
+                default: break
                 }
             }
         }
 
+        var training = TournamentHistory()
+        let sameLevel = earlierEvents.filter {
+            AdvancementRules.EventLevel($0.typeName) == AdvancementRules.EventLevel(event.typeName)
+                && ($0.divisionCode ?? "").isEmpty && $0.regionCode == event.regionCode
+        }.sorted { ($0.dateStart ?? "", $0.code) > ($1.dateStart ?? "", $1.code) }
+        let relevant = sameLevel.filter { historyCodes.contains($0.code.uppercased()) }
+        let extra = sameLevel.filter { !historyCodes.contains($0.code.uppercased()) }
+        let sample = Array((relevant + extra).prefix(24))
+        if rules != nil && !division && !standingsConflict {
+            for batch in stride(from: 0, to: sample.count, by: 4) {
+                try Task.checkCancellation()
+                await withTaskGroup(of: TournamentHistory.Sample?.self) { tasks in
+                    for prior in sample[batch..<min(batch + 4, sample.count)] {
+                        let cutoff = analysis.cutoff
+                        tasks.addTask {
+                            async let priorPoints = try? await self.advancementPoints(prior.code, season: season)
+                            async let priorRanks = try? await self.observedRankings(prior.code, season: season)
+                            guard let pointsFeed = await priorPoints, let rankFeed = await priorRanks,
+                                  StrategyDataScope.includes(observed: max(pointsFeed.observed, rankFeed.observed),
+                                      cutoff: cutoff, permitCurrent: permitCurrent),
+                                  let rows = pointsFeed.value?.compactMap(\.standing), rows.count >= 4,
+                                  let start = prior.dateStart else { return nil }
+                            var ranks: [Int: Int] = [:]
+                            for entry in rankFeed.value.rankings {
+                                if let team = entry.teamNumber, let rank = entry.rank { ranks[team] = rank }
+                            }
+                            guard Set(rows.map(\.team)) == Set(ranks.keys), rows.count == ranks.count,
+                                  Set(ranks.values) == Set(1...rows.count) else { return nil }
+                            return .init(start: String(start.prefix(10)), end: String((prior.dateEnd ?? start).prefix(10)),
+                                ranks: ranks, rows: rows)
+                        }
+                    }
+                    for await item in tasks { if let item { training.events.append(item) } }
+                }
+            }
+        }
+        training.events.sort { ($0.start, $0.ranks.keys.min() ?? 0) < ($1.start, $1.ranks.keys.min() ?? 0) }
+        let priorWinners = Set(training.events.flatMap { $0.rows.filter { $0.awards == 60 }.map(\.team) })
+
+        // A provisional points feed can contain zeros before judging ends.
+        let awardsFinal = snapshot.timing.defaultMode == .published && permitCurrent
+            && points.values.contains { $0.awards > 0 }
         let inputs = orderedTeams.compactMap { team -> AllianceStrategy.TeamInput? in
             guard let row = ranks[team], let rank = row.rank else { return nil }
             let remaining = scheduledAppearances[team].flatMap { count in row.matchesPlayed.map { max(0, count - $0) } }
             let advanced = previouslyAdvanced.contains(team) ? true : (priorStatusKnown ? false : nil)
             let eligible = rules?.eligibleEntry(event: event, homeRegion: regions[team],
                 entryHistory: competingHistory(team), alreadyAdvanced: advanced)
-            return .init(team: team, rank: rank, remaining: remaining,
+            var member = AllianceStrategy.TeamInput(team: team, rank: rank, remaining: remaining,
                 officialPoints: points[team], eligible: eligible, alreadyAdvanced: advanced)
+            if let region = regions[team], let host = event.regionCode {
+                member.home = region.caseInsensitiveCompare(host) == .orderedSame
+            }
+            member.awardsFinal = awardsFinal
+            member.previousInspire = AdvancementRules.EventLevel(event.typeName) == .entry && priorWinners.contains(team)
+            if let award = currentAwards.first(where: { $0.teamNumber == team && $0.judged != nil }),
+               let kind = award.judged {
+                member.publishedAward = rules?.award(kind, place: award.place, field: participants.count, homeRegion: true)
+                member.discretionaryAward = kind == .judgesChoice || award.place == 3 && kind != .inspire
+                    || award.place == 2 && kind != .think && kind != .inspire && participants.count <= 40
+            }
+            return member
         }
         let advancers = official?.advancement.map { Set($0.filter(\.occupied).compactMap(\.team)) }
-        return .init(ranks: ranks, allocation: allocation, captains: captains, teams: inputs,
+        training.draftModel = await preferenceModel
+        try Task.checkCancellation()
+        return .init(history: training, actualAlliances: actualAlliances, ranks: ranks, allocation: allocation, captains: captains, teams: inputs,
             finalRanks: finalRanks, division: division, standingsConflict: standingsConflict,
             historicalInvitations: knownInvitations,
             observedDeclineRate: knownInvitations >= 30 ? Double(declines) / Double(knownInvitations) : nil,
