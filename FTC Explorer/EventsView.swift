@@ -89,7 +89,7 @@ struct EventsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 if let response = state.value {
                     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -186,6 +186,8 @@ struct EventDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Event") { selecting = false }.accessibilityLabel("Return to event details")
                 }
+            } else {
+                ToolbarItem { AskButton(context: ScoutContext(season: season, event: event.code)) }
             }
         }
     }
@@ -243,6 +245,7 @@ struct EventDetailView: View {
     private var eventList: some View {
         List {
             EventLabel(event: event).glassRow()
+            DownloadEventButton(event: event, season: season)
             Button {
                 isTeamSearchFocused = false
                 opened = true

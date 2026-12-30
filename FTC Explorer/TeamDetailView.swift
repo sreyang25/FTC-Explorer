@@ -16,7 +16,7 @@ struct TeamLink<Label: View>: View {
     }
 }
 
-private struct LinkedTeamView: View {
+struct LinkedTeamView: View {
     let number: Int
     let season: Int
     @State private var state = CompetitionLoad<Team>()
@@ -53,6 +53,11 @@ struct TeamDetailView: View {
     var body: some View {
         List {
             overview
+            if let year = season ?? store.currentSeason ?? state.value?.season {
+                NavigationLink { IntelligenceView(robot: team.id, season: year) } label: {
+                    Label("Robot intelligence", systemImage: "scope")
+                }.glassRow(interactive: true)
+            }
             if let history = state.value, history.season == (season ?? store.currentSeason ?? history.season) {
                 let visible = history.filtered(eventCode: eventCode)
                 Picker("Event", selection: $eventCode) {
@@ -81,6 +86,7 @@ struct TeamDetailView: View {
         .navigationTitle("Team Profile")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem { AskButton(context: ScoutContext(teams: [team.id], season: season ?? store.currentSeason, event: eventCode)) }
             ToolbarItem { SeasonMenu(selection: $season) }
             ToolbarItem { ShareLink(item: shareText) }
         }

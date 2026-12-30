@@ -17,7 +17,8 @@ struct Server: Sendable {
     private let base = ProjectEndpoint.url
     private let token: String
 
-    init() throws {
+    init(readOnly: Bool = false) throws {
+        if readOnly { token = ""; return }
         guard let token = ProcessInfo.processInfo.environment["RANKINGS_PUBLISHER_TOKEN"],
               token.count == 64, token.allSatisfy(\.isHexDigit)
         else { throw PublicationError.configuration }
@@ -30,7 +31,8 @@ struct Server: Sendable {
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.setValue(ProjectEndpoint.publishableKey, forHTTPHeaderField: "apikey")
         if let body {
-            guard path == "/rest/v1/rpc/ftc_publish" || path == "/rest/v1/rpc/ftc_publish_drafts"
+            guard !token.isEmpty, ["/rest/v1/rpc/ftc_publish", "/rest/v1/rpc/ftc_publish_drafts",
+                                    "/rest/v1/rpc/ftc_publish_outreach"].contains(path)
             else { throw PublicationError.configuration }
             request.setValue(token, forHTTPHeaderField: "x-ftc-publisher")
             request.httpMethod = "POST"
@@ -175,7 +177,9 @@ struct Publisher {
         let input = env["RANKING_SEASON"] ?? ""
         let season = Int(input)
         guard input.isEmpty || (2019...9999).contains(season ?? 0) else { throw PublicationError.configuration }
-        #if DRAFT_PUBLISHER
+        #if OUTREACH_PUBLISHER
+        try await OutreachTraining.run(env)
+        #elseif DRAFT_PUBLISHER
         try await Server().updateDrafts(requested: season, force: env["REBUILD"] == "true")
         #else
         try await Server().update(requested: season, force: env["REBUILD"] == "true")

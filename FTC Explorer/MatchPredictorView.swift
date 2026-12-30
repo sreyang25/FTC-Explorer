@@ -10,6 +10,14 @@ struct MatchPredictorView: View {
   @State private var displayedKey = ""
   private let store = CompetitionStore.shared
 
+  init() {}
+
+  init(season: Int, red: [Team], blue: [Team]) {
+    _season = State(initialValue: season)
+    _size = State(initialValue: red.count)
+    _teams = State(initialValue: [red.first, red.dropFirst().first, blue.first, blue.dropFirst().first])
+  }
+
   private var active: [Int] { size == 1 ? [0, 2] : [0, 1, 2, 3] }
   private var ready: Bool { active.allSatisfy { teams[$0] != nil } }
   private var year: Int? { season ?? store.currentSeason }
@@ -391,7 +399,7 @@ private struct MarginChart: View {
     }.font(.subheadline)
   }
 }
-private struct PredictorDirectory: View {
+struct PredictorDirectory: View {
   @Environment(\.dismiss) private var dismiss
   let season: Int?
   let used: Set<Int>

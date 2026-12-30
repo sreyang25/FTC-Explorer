@@ -1,0 +1,78 @@
+name: Train FTC outreach
+on:
+  schedule:
+    - cron: '12 12 * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Refresh every completed event
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: outreach-training
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2023, 2024, 2025, 2026]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: archive/${{ matrix.season }}
+          key: outreach-v1-${{ matrix.season }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: outreach-v1-${{ matrix.season }}-
+      - run: sh rankings/build.sh "$RUNNER_TEMP/outreach" outreach
+      - run: '"$RUNNER_TEMP/outreach"'
+        env:
+          OUTREACH_CACHE: ${{ github.workspace }}/archive
+          COLLECT_SEASON: ${{ matrix.season }}
+          REBUILD: ${{ inputs.rebuild }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: season-${{ matrix.season }}
+          path: archive/${{ matrix.season }}
+          retention-days: 2
+          overwrite: true
+  train:
+    needs: collect
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: season-*
+          path: archive
+      - run: |
+          for season in 2023 2024 2025 2026; do
+            mv "archive/season-$season" "archive/$season"
+          done
+          sh tests/alliance/run.sh
+          sh rankings/build.sh "$RUNNER_TEMP/outreach" outreach
+          python3 tests/alliance/outreach_replay.py "$RUNNER_TEMP/outreach"
+      - run: '"$RUNNER_TEMP/outreach"'
+        env:
+          OUTREACH_CACHE: ${{ github.workspace }}/archive
+          OFFLINE: 'true'
+          PUBLISH_OUTREACH: 'true'
+          RANKINGS_PUBLISHER_TOKEN: ${{ secrets.RANKINGS_PUBLISHER_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outreach-report
+          path: archive/report
+          overwrite: true

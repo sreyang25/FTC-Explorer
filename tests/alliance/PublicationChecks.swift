@@ -9,6 +9,10 @@ enum PublicationChecks {
             return .init(code: "TEST\(day)", start: date, end: date, turns: Array(repeating: choice, count: 4))
         }
         let models = DraftPublication.snapshots(season)
+        let accepted = season.map {
+            DraftLearning.Sample(code: $0.code, start: $0.start, end: $0.end, turns: $0.turns, labelSource: .acceptedAlliance)
+        }
+        precondition(DraftPublication.snapshots(accepted).isEmpty, "Accepted-only events are not invitation logs")
         let days = models.map(\.through)
         precondition(days.count > 1 && days == Set(days).sorted(), "Backfill at most once per day")
         let held = DraftLearning.Sample(code: "uscanosjq", start: "2026-11-21", end: "2026-11-21", turns: season[0].turns)

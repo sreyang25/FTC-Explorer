@@ -147,6 +147,10 @@ final class CompetitionStore {
         }
     }
 
+    func outreachSnapshot(teams: [Int], start: String, final: Bool, cutoff: Date) async throws -> Outreach.Snapshot? {
+        try await service.outreachSnapshot(teams: teams, start: start, final: final, cutoff: cutoff)
+    }
+
     func draftPreferences(event: FTCEvent, season: Int, captains: Int?, cutoff: Date) async throws -> DraftLearning.Model? {
         guard let captains, let start = event.dateStart, let level = DraftFeatures.level(event) else { return nil }
         let day = String(start.prefix(10))

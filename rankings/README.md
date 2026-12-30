@@ -56,3 +56,30 @@ The job matches events by competition level and number of alliance captains usin
 San Jose QT #1 (`2026/USCANOSJQ`) stays outside every fit. Its separate retrospective evaluation uses the latest eligible model trained through a date before San Jose started. Each invitation log line gives the position of the actual choice among the remaining candidates, with a range for ties. These ranks evaluate which team the captain invited, including invitations that were declined.
 
 Each accepted version records its last training date and server publication time so historical readers can exclude later records and corrections. The app retains scenario-based estimates when no eligible model exists.
+
+## Incoming invitation training
+
+**Train FTC outreach** is independent of the two-season draft simulator above. It inventories every season listing from 2023 through 2026. The four collection jobs use the public FIRST proxy. Apply `supabase/migrations/20261227000100_outreach.sql` after the original rankings setup for publication. The trainer uses the existing publisher credential. The app reads only snapshots published before the analysis cutoff and trained through a date before the tournament starts. Until a compatible snapshot exists, the app ranks simulated incoming offers separately from scouting candidates.
+
+For a local run without publishing, use the following commands from the repository root on macOS.
+
+```sh
+export OUTREACH_CACHE="$TMPDIR/ftc-outreach-v1"
+sh rankings/build.sh "$TMPDIR/outreach" outreach
+python3 tests/alliance/outreach_replay.py "$TMPDIR/outreach"
+"$TMPDIR/outreach"
+```
+
+Set `OFFLINE=true` to retrain from all four cached inventories. Set `REBUILD=true` to refresh completed events. Publication requires both `PUBLISH_OUTREACH=true` and the publisher credential. Each run stages versioned historical data before making either model visible.
+
+To retry transient errors in the four local inventories without re-downloading the seasons, run the outreach binary with `REPAIR_OUTREACH_CACHE=true` and the existing `OUTREACH_CACHE`. It exits after the repair. For an offline publication run, set `OUTREACH_REPORT` to a new folder if you want to preserve the original reports. The publisher verifies that the app's public RPC returns each published model and its history.
+
+With `OFFLINE=true`, set `OUTREACH_REPLAY_EVENT` to a verified event such as `2026/USCANOSJQ` to export `OutreachReplay.json`. This refits both stages on events that ended strictly before the target event started. Selection Helper can load this separate resource and label its draft as a historical replay.
+
+Inspect the workflow's `outreach-report` artifact or the cache's `report` directory.
+
+- `coverage.json` lists each season and event code, record counts, missing resources and collection failures. The collector keeps distinct divisions and skips redundant aggregates. Older multi-round lineups and explicitly identified invitations supply directional history. Scrimmage attendance alone provides no evidence of a voluntary choice.
+- `third.json` and `final.json` score incoming offers including declines. Only verified invitation traces provide labels. Every recipient in those traces counts, including missing predictions. Third-match replay uses the posted qualification prefix, with scheduled lineups for future matches. FIRST may update records overnight. Historical results and schedules can reflect later corrections, so this replay approximates the original decision and flags updated records in coverage. A missing schedule or unverifiable prefix counts as a missed prediction. The app updates this stage as further matches arrive.
+- Performance history starts in DECODE. Earlier events contribute recurring choices, co-attendance and playoff evidence. A and B use ranks and then OPR. C adds performance, context, and simulated draft features. D, E and F add relationship history from the current season, DECODE onward and CENTERSTAGE onward respectively. G adds competing relationships. Compare C with F and G on the same events, including the repeat-pair subgroup. The trees variants add gradient-boosted decision stumps to regularized logistic regression.
+- Training uses expanding chronological blocks and reserves the last quarter of event start dates for confirmation. The simulator reference uses 48 draws from the app's draft engine on the reconstructed field. Its inputs omit manual scenarios, awards and published preference models. The training gate requires improvement in at least one hit rate without reducing the other or increasing Brier error, on both tuning and confirmation, with at least six confirmation events and 30 recipients. The separate accuracy goal requires **both** hit rates above 80% at **each** stage. Intervals resample whole tournaments.
+- A confirmed variant is refitted on all eligible labeled events, including San Jose. The legacy simulator's separate San Jose evaluation remains intact. No accepted-only alliance is scored as an invitation. Predictions are recorded for the held-out baseline and selected variant. False positives count nonrecipients shown any suggestion, so read them alongside coverage.

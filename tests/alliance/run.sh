@@ -13,7 +13,7 @@ xcrun --sdk macosx swiftc -j 6 -O -module-cache-path "$work/modules" -Xcc -DACCE
     "FTC Explorer/TournamentHistory.swift" "FTC Explorer/AllianceDraft.swift" "FTC Explorer/AllianceStrategy.swift" \
     "FTC Explorer/FTCStrategyFeeds.swift" tests/alliance/StrategyChecks.swift \
     tests/alliance/FeatureChecks.swift tests/alliance/AcceptedDraftChecks.swift rankings/DraftPublication.swift \
-    tests/alliance/PublicationChecks.swift tests/alliance/LearningChecks.swift tests/alliance/OutreachChecks.swift \
+    tests/alliance/PublicationChecks.swift tests/alliance/LearningChecks.swift tests/alliance/OutreachChecks.swift "FTC Explorer/OutreachModel.swift" rankings/OutreachFit.swift \
     tests/alliance/Checks.swift -o "$work/checks"
 gzip -dc tests/predictor/matches.json.gz > "$work/snapshot.json"
 "$work/checks" "$work/snapshot.json"

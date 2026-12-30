@@ -189,21 +189,17 @@ nonisolated struct AllianceStrategy {
     }
 
     struct Report: Sendable {
-        // Rank across *all* trials, never by P(invitation | captained).
-        // Very rare promotions can otherwise look like guaranteed invitations.
-        func outreach(byTeam: [Int: AllianceSelection.Recommendation] = [:]) -> [Option] {
-            guard trials > 0, let own = ourProfile, own.matches >= 3 else { return [] }
-            let contacts = options.filter { $0.matches >= 3 && $0.contact(trials: trials) != nil }
-            func order(_ option: Option) -> [Double] {
-                let stability = option.wePicked > option.offered ? option.available : option.captained
-                let fit = byTeam[option.id]?.score ?? 50
-                let advance = option.qualificationScenarios >= 20 ? option.ourAdvancement?.lowerBound : nil
-                return [Double(max(option.wePicked, option.offered)), Double(stability), fit,
-                        advance ?? baseline?.lowerBound ?? 0]
-            }
-            return Array(contacts.sorted {
-                let a = order($0), b = order($1)
-                return a == b ? $0.id < $1.id : b.lexicographicallyPrecedes(a)
+        func incoming() -> [Option] {
+            guard trials > 0, (ourProfile?.matches ?? 0) >= 3 else { return [] }
+            return Array(options.filter { $0.offered > 0 }.sorted {
+                ($0.offered, $0.captained, -$0.id) > ($1.offered, $1.captained, -$1.id)
+            }.prefix(3))
+        }
+
+        func scouting() -> [Option] {
+            guard trials > 0, (ourProfile?.matches ?? 0) >= 3 else { return [] }
+            return Array(options.filter { $0.wePicked > 0 && $0.matches >= 3 }.sorted {
+                ($0.wePicked, $0.available, -$0.id) > ($1.wePicked, $1.available, -$1.id)
             }.prefix(3))
         }
 
@@ -262,7 +258,9 @@ nonisolated struct AllianceStrategy {
         return report
     }
 
-    static func simulate(_ input: Inputs, trials: Int = 300) throws -> Report {
+    static func simulate(_ input: Inputs, trials: Int = 300,
+                         choiceLogWeights: [Int: [Int: Double]]? = nil,
+                         observeDraft: ((AllianceDraft.Result) -> Void)? = nil) throws -> Report {
         let ordered = input.teams.sorted { ($0.rank, $0.team) < ($1.rank, $1.team) }
         let field = ordered.count
         guard trials > 0, [2, 4, 6, 8].contains(input.captains), field >= input.captains,
@@ -278,8 +276,8 @@ nonisolated struct AllianceStrategy {
         let learned = ready && !useAccepted ? input.history.draftModel : nil
         let weights = useAccepted ? AcceptedPartnerFit.weights : learned?.weights
         let rankSlope = weights == nil ? input.history.rankSlope(field: field, rules: input.rules) : nil
-        var utilities: [Int: [Int: Double]] = [:]
-        if let weights, let features = input.features {
+        var utilities = choiceLogWeights ?? [:]
+        if choiceLogWeights == nil, let weights, let features = input.features {
             for lead in ordered {
                 var scores: [Int: Double] = [:]
                 for row in ordered where row.team != lead.team {
@@ -410,6 +408,10 @@ nonisolated struct AllianceStrategy {
                 )
             }
             let baseline = draft(preferred: nil)
+            if let observeDraft {
+                observeDraft(baseline)
+                continue
+            }
             let initialLeads = Set(ranked.lazy.filter { !input.absent.contains($0) }.prefix(input.captains))
             for lineup in baseline.alliances {
                 options[lineup.lead]?.seeds[lineup.number, default: 0] += 1

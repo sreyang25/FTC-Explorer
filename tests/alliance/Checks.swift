@@ -180,6 +180,7 @@ struct AllianceChecks {
         try AcceptedDraftChecks.run()
         try PublicationChecks.run()
         try OutreachChecks.run()
+        try await OutreachChecks.learning(Array(rows.prefix(24)))
     }
 
     private static func require<T>(_ value: T?, _ message: String) throws -> T {

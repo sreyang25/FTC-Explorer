@@ -191,7 +191,7 @@ extension Server {
         for (cohort, samples) in cohorts {
             let earlier = prior[cohort] ?? []
             let history = DraftPublication.snapshots(samples, priorSeason: earlier)
-            if let heldOut = samples.first(where: { $0.code.uppercased() == DraftPublication.holdout }) {
+            if let heldOut = samples.first(where: { $0.labelSource == .invitation && $0.code.uppercased() == DraftPublication.holdout }) {
                 if let fit = history.last(where: { $0.through < heldOut.start }),
                    let metrics = DraftLearning.evaluate(fit.weights, on: [heldOut]) {
                     print("San Jose held out · fit through \(fit.through) · \(metrics)")

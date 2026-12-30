@@ -6,9 +6,9 @@ enum DraftPublication {
     // block and current events completed through that version's date.
     static func snapshots(_ samples: [DraftLearning.Sample],
                           priorSeason: [DraftLearning.Sample] = []) -> [DraftLearning.Model] {
-        let training = samples.filter { $0.code.uppercased() != holdout }
+        let training = samples.filter { $0.labelSource == .invitation && $0.code.uppercased() != holdout }
         guard let first = training.map(\.start).min() else { return [] }
-        let earlier = priorSeason.filter { $0.end < first }
+        let earlier = priorSeason.filter { $0.labelSource == .invitation && $0.end < first }
         return Set(training.map(\.end)).sorted().compactMap { day in
             guard let fit = DraftLearning.train(training.filter { $0.end <= day }, priorSeason: earlier),
                   fit.through == day else { return nil }

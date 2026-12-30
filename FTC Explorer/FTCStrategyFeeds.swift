@@ -75,6 +75,7 @@ nonisolated struct StrategyEventData: Sendable {
         let destination: String?
     }
 
+    var predictions: [Outreach.Prediction] = []
     var history = TournamentHistory()
     var actualAlliances: [AllianceDraft.Lineup]?
     let ranks: [Int: FTCRanking]

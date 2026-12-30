@@ -1,16 +1,36 @@
 import SwiftUI
 
 struct ContentView: View {
+    @State private var assistant = ScoutAssistant()
+    @State private var hub = CompanionStore.shared
+    @AppStorage("scoutingTeam") private var number = 0
+    @Environment(\.scenePhase) private var phase
+
     var body: some View {
-        TabView {
-            Tab("Explore", systemImage: "safari") { ExploreView() }
-            Tab("Rankings", systemImage: "list.number") { RankingsView() }
-            Tab("Events", systemImage: "calendar") { EventsView() }
-            Tab("Predictor", systemImage: "chart.xyaxis.line") {
-                NavigationStack { MatchPredictorView() }
+        @Bindable var assistant = assistant
+        TabView(selection: $assistant.tab) {
+            Tab("Home", systemImage: "house", value: ExplorerTab.home) { CompetitionHome() }
+            Tab("Explore", systemImage: "safari", value: ExplorerTab.explore) { ExploreView() }
+            Tab("Compete", systemImage: "flag.checkered", value: ExplorerTab.compete) { CompeteView() }
+            Tab("Ask", systemImage: "sparkles", value: ExplorerTab.ask) {
+                NavigationStack { AskView() }.id(assistant.chat.id)
             }
-            Tab("Community", systemImage: "person.2") { CommunityView() }
-            Tab("Profile", systemImage: "person.crop.circle") { ProfileView() }
+            Tab("Team", systemImage: "person.3", value: ExplorerTab.team) { CompanionTeamView() }
+        }
+        .environment(assistant)
+        .environment(hub)
+        .task(id: number) {
+            assistant.companionAnswer = hub.answer
+            hub.switchTeam(number)
+            await hub.discover()
+        }
+        .task(id: "\(phase == .active)/\(number)") {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await hub.sync()
+                do { try await Task.sleep(for: .seconds(125)) } catch { return }
+                if hub.active != nil { await hub.refresh() }
+            }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(.indigo)
@@ -89,6 +109,8 @@ struct ExploreView: View {
         NavigationStack {
             List {
                 if searchText.isEmpty {
+                    NavigationLink { EventsView() } label: { Label("Events", systemImage: "calendar") }.glassRow()
+                    NavigationLink { RankingsView() } label: { Label("World rankings", systemImage: "list.number") }.glassRow()
                     SeasonBanner()
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
@@ -129,6 +151,15 @@ struct ExploreView: View {
             .scrollContentBackground(.hidden)
             .background { ExplorerBackdrop() }
             .navigationTitle("FTC Explorer")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        ProfileView()
+                    } label: {
+                        Label("Profile", systemImage: "person.crop.circle")
+                    }
+                }
+            }
             .searchable(text: $model.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Team name or number")
         }
     }
@@ -271,21 +302,6 @@ private struct TeamRow: View {
     }
 }
 
-private struct GlassPlaceholder: ViewModifier {
-    func body(content: Content) -> some View {
-        ScrollView {
-            content
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 16)
-                .background { GlassPanel() }
-                .padding(20)
-        }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
-        .background { ExplorerBackdrop() }
-    }
-}
-
 // MARK: - Rankings Screen
 
 struct RankingsView: View {
@@ -299,17 +315,22 @@ struct RankingsView: View {
     @State private var retry = 0
     private let store = CompetitionStore.shared
 
+    init(season: Int? = nil, metric: RankingMetric = .np) {
+        _season = State(initialValue: season)
+        _metric = State(initialValue: metric)
+    }
+
     private var displayedPage: RankingPage? {
         requestedSeason == season && page?.metric == metric ? page : nil
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 Section("Worldwide rankings") {
                     Picker("Season", selection: $season) {
                         Text("Latest season").tag(Int?.none)
-                        ForEach(seasons.dropFirst(), id: \.self) { year in
+                        ForEach(seasons, id: \.self) { year in
                             Text("\(String(year))–\(String(year + 1))").tag(Optional(year))
                         }
                     }.glassRow()
@@ -421,34 +442,32 @@ private struct RankingTeamRow: View {
     }
 }
 
-// MARK: - Community Screen
-
-struct CommunityView: View {
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView(
-                "Community",
-                systemImage: "person.2",
-                description: Text("Connect with other FTC teams here.")
-            )
-            .modifier(GlassPlaceholder())
-            .navigationTitle("Community")
-        }
-    }
-}
-
 // MARK: - Profile Screen
 
 struct ProfileView: View {
+    @AppStorage("scoutingTeam") private var team = 0
+    @State private var choosing = false
+
     var body: some View {
-        NavigationStack {
-            ContentUnavailableView(
-                "Your Profile",
-                systemImage: "person.crop.circle",
-                description: Text("Your team and account information will appear here.")
-            )
-            .modifier(GlassPlaceholder())
-            .navigationTitle("Profile")
+        List {
+            Section {
+                Button { choosing = true } label: {
+                    LabeledContent("My team", value: team > 0 ? "#\(team)" : "Choose a team")
+                }.glassRow(interactive: true)
+                if team > 0 {
+                    Button("Remove team", role: .destructive) { team = 0 }.glassRow(interactive: true)
+                }
+            } footer: {
+                Text("Ask uses this team when you say “we” or “my team”. This setting stays on this device.")
+            }
+        }
+        .competitionList()
+        .navigationTitle("Profile")
+        .sheet(isPresented: $choosing) {
+            PredictorDirectory(season: nil, used: []) {
+                team = $0.id
+                choosing = false
+            }
         }
     }
 }

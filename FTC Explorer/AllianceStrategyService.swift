@@ -3,7 +3,7 @@ import Foundation
 extension CompetitionStore {
     func strategyEvent(
         _ event: FTCEvent, season: Int, snapshot: SelectionSnapshot, analysis: AllianceSelection,
-        permitCurrent: Bool
+        us: Int, permitCurrent: Bool
     ) async throws -> StrategyEventData {
         func visible<Value: Sendable>(_ response: ObservedResponse<Value>?) -> Value? {
             guard let response, StrategyDataScope.includes(observed: response.observed,
@@ -282,7 +282,32 @@ extension CompetitionStore {
         let advancers = official?.advancement.map { Set($0.filter(\.occupied).compactMap(\.team)) }
         training.draftModel = await preferenceModel
         try Task.checkCancellation()
-        return .init(history: training, actualAlliances: actualAlliances, ranks: ranks, allocation: allocation, captains: captains, teams: inputs,
+        var predictions = [Outreach.Prediction]()
+        if let captains, let date = event.dateStart, !standingsConflict,
+           visibleGames.filter({ ($0.red + $0.blue).contains(us) }).count >= 3 {
+            let remaining = finalRanks ? [] : Outreach.schedule(schedule ?? [], played: officialGames)
+            if finalRanks || !remaining.isEmpty {
+                let teams = participants.sorted()
+                let cutoff = analysis.cutoff
+                let start = String(date.prefix(10))
+                let remote = try? await outreachSnapshot(teams: teams, start: start, final: finalRanks, cutoff: cutoff)
+                let field = Outreach.Field(season: season, captains: captains, start: start, region: event.regionCode ?? "",
+                    type: event.typeName ?? "", teams: teams, finalRanks: finalRanks ? ranks.compactMapValues(\.rank) : nil,
+                    games: visibleGames, remaining: remaining)
+                predictions = (try? await Task.detached {
+                    if let remote {
+                        let result = try Outreach.predict(remote, field: field, us: us, cutoff: cutoff)
+                        if !result.isEmpty { return result }
+                    }
+                    guard let local = Outreach.bundledCatalog?.snapshot(
+                        teams: teams, start: start, final: finalRanks, cutoff: cutoff
+                    ) else { return [] }
+                    return try Outreach.predict(local, field: field, us: us, cutoff: cutoff)
+                }.value) ?? []
+            }
+        }
+        try Task.checkCancellation()
+        return .init(predictions: predictions, history: training, actualAlliances: actualAlliances, ranks: ranks, allocation: allocation, captains: captains, teams: inputs,
             finalRanks: finalRanks, division: division, standingsConflict: standingsConflict,
             historicalInvitations: knownInvitations,
             observedDeclineRate: knownInvitations >= 30 ? Double(declines) / Double(knownInvitations) : nil,
@@ -297,5 +322,94 @@ extension CompetitionStore {
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               response.url?.host == url.host, let html = String(data: data, encoding: .utf8) else { return nil }
         return StrategyEventData.publishedAllocation(html)
+    }
+}
+
+extension CompetitionStore {
+    enum DraftPreview: Sendable {
+        case forecast(Outreach.DraftForecast)
+        case unavailable(String)
+    }
+
+    func draftPreview(event: FTCEvent, season: Int, snapshot: SelectionSnapshot, analysis: AllianceSelection,
+                      absent: Set<Int>, permitCurrent: Bool) async throws -> DraftPreview {
+        guard (event.divisionCode ?? "").isEmpty, DraftFeatures.level(event) != nil,
+              let start = event.dateStart.map({ String($0.prefix(10)) }) else {
+            return .unavailable("This forecast supports single-division tournaments.")
+        }
+        let games = analysis.eventQualificationGames(event.code)
+        guard !games.isEmpty else {
+            return .unavailable("The forecast needs qualification results.")
+        }
+        async let listing = try? observedEvents(season: season, team: nil)
+        async let standings = try? observedRankings(event.code, season: season)
+        async let schedule = try? observedSchedule(event.code, season: season, level: .qualification)
+        func visible<Value: Sendable>(_ response: ObservedResponse<Value>?) -> Value? {
+            guard let response, StrategyDataScope.includes(observed: response.observed,
+                cutoff: analysis.cutoff, permitCurrent: permitCurrent) else { return nil }
+            return response.value
+        }
+        if (await listing)?.value.events.contains(where: {
+            $0.code.caseInsensitiveCompare(event.code) != .orderedSame
+                && $0.divisionCode?.caseInsensitiveCompare(event.code) == .orderedSame
+        }) == true {
+            return .unavailable("This forecast supports single-division tournaments.")
+        }
+        let rankRows = visible(await standings)?.rankings.filter { ($0.matchesPlayed ?? 0) > 0 } ?? []
+        let matches = visible(await schedule)?.schedule ?? []
+        try Task.checkCancellation()
+
+        let played = Set(games.map(\.id.number))
+        let scheduled = Set(matches.compactMap(\.matchNumber))
+        let complete = (permitCurrent && snapshot.timing.defaultMode == .published)
+            || (!scheduled.isEmpty && scheduled.isSubset(of: played))
+        let remaining = complete ? [] : Outreach.schedule(matches, played: played)
+        let teams = Set(games.flatMap { $0.red + $0.blue } + remaining.flatMap { $0 }
+            + rankRows.compactMap(\.teamNumber)).sorted()
+        guard let captains = AllianceDraft.captainCount(season: season, field: teams.count) else {
+            return .unavailable("The forecast needs a supported qualification field.")
+        }
+
+        var finalRanks: [Int: Int]?
+        if complete {
+            let rows = rankRows.compactMap { row -> (Int, Int)? in
+                guard let team = row.teamNumber, let rank = row.rank else { return nil }
+                return (team, rank)
+            }
+            guard rows.count == teams.count, Set(rows.map(\.0)).count == teams.count,
+                  Set(rows.map(\.1)) == Set(1...teams.count) else {
+                return .unavailable("The forecast is waiting for complete final standings.")
+            }
+            finalRanks = Dictionary(uniqueKeysWithValues: rows)
+        } else if remaining.isEmpty {
+            return .unavailable("The forecast needs the remaining qualification schedule.")
+        }
+
+        let cutoff = analysis.cutoff
+        let field = Outreach.Field(season: season, captains: captains, start: start, region: event.regionCode ?? "",
+            type: event.typeName ?? "", teams: teams, finalRanks: finalRanks, games: games, remaining: remaining)
+        let (local, replay, history) = await Task.detached {
+            let catalog = Outreach.bundledCatalog
+            let local = catalog?.snapshot(teams: teams, start: start, final: complete, cutoff: cutoff)
+            let replay = catalog.flatMap { start <= $0.through ? Outreach.bundledReplay : nil }
+                .flatMap { $0.through < start ? $0 : nil }
+            let history = replay == nil ? [] : catalog?.history ?? []
+            return (local, replay, history)
+        }.value
+        try Task.checkCancellation()
+        let forecast: Outreach.DraftForecast?
+        if let local {
+            forecast = try await Outreach.forecastDraft(local, field: field, absent: absent, cutoff: cutoff)
+        } else if let replay {
+            forecast = try await Outreach.forecastDraft(replay, field: field, history: history, absent: absent)
+        } else if let remote = try? await outreachSnapshot(teams: teams, start: start, final: complete, cutoff: cutoff) {
+            forecast = try await Outreach.forecastDraft(remote, field: field, absent: absent, cutoff: cutoff)
+        } else {
+            return .unavailable("No trained model from before this event is available.")
+        }
+        guard let forecast else {
+            return .unavailable("The forecast needs more teams with at least three qualification matches.")
+        }
+        return .forecast(forecast)
     }
 }

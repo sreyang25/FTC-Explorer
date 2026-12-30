@@ -80,19 +80,27 @@ struct SelectionWorkspace: View {
     @State private var target: PredictorMatchID?
 
     let active: Bool
+    let offline: EventSnapshot?
     @State private var showingSettings = false
     @State private var resultsFirst: Bool?
 
-    init(event: FTCEvent, season: Int, active: Bool) {
+    init(event: FTCEvent, season: Int, active: Bool, team: Int? = nil, offline: EventSnapshot? = nil, unavailable: Set<Int> = []) {
+        self.offline = offline
+        _unavailable = State(initialValue: unavailable)
         self.active = active
         self.event = event
         self.season = season
+        _anchor = State(initialValue: team)
+        _resultsFirst = State(initialValue: team == nil ? nil : false)
         _page = State(initialValue: AdvancementRules.forSeason(season) == nil ? .partners : .strategy)
     }
 
     var body: some View {
         List {
             if let data = snapshot.value {
+                if let offline {
+                    Text("Saved \(offline.updated.formatted()) · Event-only simulation. Eligibility, award outcomes and invitation history are unavailable.").font(.footnote).glassRow()
+                }
                 Picker("Alliance selection tools", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -104,14 +112,14 @@ struct SelectionWorkspace: View {
                         partners(data, engine: engine)
                     case .strategy:
                         let published = mode(data) == .published
-                        if published {
+                        if published && offline == nil {
                             Picker("Strategy section", selection: Binding(get: { resultsFirst ?? (data.timing.defaultMode == .published) },
                                 set: { resultsFirst = $0 })) {
                                 Text("Performances").tag(true)
                                 Text("Selection Helper").tag(false)
                             }.pickerStyle(.segmented).listRowBackground(Color.clear)
                         }
-                        if published && (resultsFirst ?? (data.timing.defaultMode == .published)) {
+                        if offline == nil && published && (resultsFirst ?? (data.timing.defaultMode == .published)) {
                             TournamentPerformances(event: event, season: season, name: { title($0, in: data) }) { number in
                                 if anchor != number { comparison.removeAll() }
                                 anchor = number
@@ -120,6 +128,15 @@ struct SelectionWorkspace: View {
                             }.id(data.loadedAt)
                         } else {
                             anchorRow(data, engine: engine)
+                            if anchor == nil && offline == nil {
+                                let permitCurrent = published || (activeTarget(data) == nil
+                                    && customCutoff == nil && data.timing.decisionLimit == data.loadedAt)
+                                EventDraftForecastCard(name: { title($0, in: data) }) {
+                                    try await CompetitionStore.shared.draftPreview(event: event, season: season,
+                                        snapshot: data, analysis: engine, absent: unavailable, permitCurrent: permitCurrent)
+                                }
+                                .id("\(analysisKey)/\(permitCurrent)/\(unavailable.sorted())")
+                            }
                         }
                         if let anchor, !published || !(resultsFirst ?? (data.timing.defaultMode == .published)) {
                             AllianceStrategyView(event: event, season: season, snapshot: data, analysis: engine,
@@ -166,10 +183,10 @@ struct SelectionWorkspace: View {
                 List {
                     EventLabel(event: event).glassRow()
                     if let data = snapshot.value { settings(data) }
-                    Button("Refresh data", systemImage: "arrow.clockwise") {
+                    if offline == nil { Button("Refresh data", systemImage: "arrow.clockwise") {
                         showingSettings = false
                         snapshot.retry += 1
-                    }
+                    } }
                 }.competitionList().navigationTitle("Prediction settings")
                     .toolbar { Button("Done") { showingSettings = false } }
             }
@@ -196,11 +213,12 @@ struct SelectionWorkspace: View {
         }
         .task(id: "\(includePrior)/\(snapshot.retry)") {
             await snapshot.run(key: "\(includePrior)/\(snapshot.retry)") {
-                try await CompetitionStore.shared.selectionSnapshot(event: event, season: season, includePrior: includePrior)
+                if let offline { return offline.savedSelection() }
+                return try await CompetitionStore.shared.selectionSnapshot(event: event, season: season, includePrior: includePrior)
             }
         }
         .task(id: snapshot.value?.loadedAt) {
-            guard let data = snapshot.value else { return }
+            guard offline == nil, let data = snapshot.value else { return }
             await resolveNames(for: data.teams)
         }
         .onChange(of: analysisKey) {
@@ -292,7 +310,7 @@ struct SelectionWorkspace: View {
 
     private func settings(_ data: SelectionSnapshot) -> some View {
         DisclosureGroup {
-            Toggle("Include earlier events this season", isOn: $includePrior)
+            Toggle("Include earlier events this season", isOn: $includePrior).disabled(offline != nil)
             Picker("Data scope", selection: Binding(
                 get: { mode(data) },
                 set: { selectedMode = $0 }
@@ -697,3 +715,52 @@ private struct SelectionMatchupView: View {
 private func selectionPoints(_ value: Int?) -> String { value.map(String.init) ?? "Unavailable" }
 
 private func selectionRange(_ range: ClosedRange<Int>) -> String { "\(range.lowerBound) to \(range.upperBound)" }
+
+
+private struct EventDraftForecastCard: View {
+    let name: (Int) -> String
+    let load: () async throws -> CompetitionStore.DraftPreview
+    @State private var state = CompetitionLoad<CompetitionStore.DraftPreview>()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Most likely alliance selection", systemImage: "person.2.badge.plus")
+                .font(.headline)
+            switch state.value {
+            case .forecast(let forecast):
+                let stage = forecast.finalRanks ? "Final standings" : "Qualifications so far"
+                Text(forecast.replayThrough == nil ? "Trained model · \(stage)" : "Historical replay · \(stage)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let through = forecast.replayThrough {
+                    Text("Training data through \(through)").font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(forecast.lineups, id: \.number) { lineup in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Alliance \(lineup.number)").font(.subheadline.bold())
+                        Text("Captain · \(name(lineup.lead))").font(.subheadline)
+                        if let partner = lineup.partner {
+                            Text("Partner · \(name(partner))").font(.subheadline)
+                        }
+                    }
+                }
+                Text("This full draft appeared in \(forecast.frequency) of \(forecast.trials) model simulations. The forecast assumes invitations are accepted.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            case .unavailable(let message):
+                Text(message).font(.subheadline).foregroundStyle(.secondary)
+            case nil:
+                if let error = state.error {
+                    Text(error).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Retry forecast") { state.retry += 1 }
+                } else {
+                    ProgressView("Forecasting the draft…")
+                }
+            }
+        }
+        .glassRow()
+        .task(id: state.retry) {
+            await state.run { try await load() }
+        }
+    }
+}

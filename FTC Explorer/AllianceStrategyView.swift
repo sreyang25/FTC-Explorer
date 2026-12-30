@@ -69,7 +69,7 @@ struct AllianceStrategyView: View {
                             if let report = results.value {
                                 preferenceDetails(report, data: data)
                                 Section("Method") {
-                                    Text("Who to talk to uses teams with at least three matches each. The higher of their approaches and our picks determines order. Captain or availability counts, partner score and supported advancement results break ties.")
+                                    Text("Who to talk to ranks incoming invitations after your third match. The model uses earlier events and the results available so far. With no validated model or with scenario overrides, we use simulated approaches. Scouting candidates are teams we might pick.")
                                     Text(report.usesAcceptedFit ? "An approach means a completed pick in this scenario. We cannot observe declined invitations in the training data." : "An approach means an invitation, including one we declined.")
                                     Text("Priority means they lead in at least half the drafts and approach us in at least one in five. Potential means at least half their turns require promotion. Reach covers less frequent opportunities. Scouting means we picked them more often than they approached us.")
                                     Text("Draft results are frequencies in \(report.trials) simulations. Earlier picks remove teams, and leads can move up. These are not calibrated captain probabilities.")
@@ -111,8 +111,12 @@ struct AllianceStrategyView: View {
         .task(id: source.retry) {
             guard source.value == nil, AdvancementRules.forSeason(season) != nil else { return }
             await source.run(key: String(source.retry)) {
-                try await CompetitionStore.shared.strategyEvent(event, season: season, snapshot: snapshot,
-                    analysis: analysis, permitCurrent: permitCurrent)
+                if let saved = snapshot.savedStrategy {
+                    guard permitCurrent else { throw FTCCompetitionError.invalidRequest }
+                    return saved
+                }
+                return try await CompetitionStore.shared.strategyEvent(event, season: season, snapshot: snapshot,
+                    analysis: analysis, us: team, permitCurrent: permitCurrent)
             }
         }
         .task(id: calculationKey) {
@@ -387,7 +391,20 @@ struct AllianceStrategyView: View {
     @ViewBuilder
     private func outreach(_ report: AllianceStrategy.Report, data: StrategyEventData,
                           byTeam: [Int: AllianceSelection.Recommendation]) -> some View {
-        let contacts = report.outreach(byTeam: byTeam)
+        let learned = absent.isEmpty && !testAcceptedPicks && !declineSensitivity ? data.predictions : []
+        let contacts = learned.isEmpty ? report.incoming() : learned.prefix(3).compactMap { prediction in
+            report.options.first { $0.id == prediction.id }
+        }
+        let scouts = report.scouting()
+        if !scouts.isEmpty {
+            DisclosureGroup("Teams to scout if you captain") {
+                ForEach(scouts) { option in
+                    Button { selected = option } label: {
+                        Text(name(option.id) + " · picked in \(option.wePicked) of \(report.trials) drafts")
+                    }
+                }
+            }.glassRow(interactive: true)
+        }
         if let first = contacts.first {
             DisclosureGroup {
                 if let role = actualRole(team, data: data) {
@@ -398,9 +415,13 @@ struct AllianceStrategyView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(name(option.id)).font(.headline)
                             let contact = option.contact(trials: report.trials)
-                            Text(contact?.rawValue ?? "").font(.subheadline.weight(.medium))
-                            if contact == .scout {
-                                Text("You picked them in \(option.wePicked) of \(report.trials) drafts. Scout their robot before your turn.")
+                            if let prediction = learned.first(where: { $0.id == option.id }) {
+                                Text("Estimated invitation chance · \(prediction.probability.formatted(.percent.precision(.fractionLength(1))))")
+                                if prediction.previous > 0 {
+                                    Text("They selected you at \(prediction.previous) previous drafts.")
+                                }
+                                Text(data.finalRanks ? "Based on final qualifications" : "Based on qualifications so far")
+                                    .foregroundStyle(.secondary)
                             } else {
                                 Text("They led \(option.captained) times and \(report.usesAcceptedFit ? "picked" : "invited") you in \(option.offered) of \(report.trials) drafts.")
                                 if let ours = report.schedule?.oprRank, let seed = report.ourProfile?.rank, ours < seed {
@@ -424,7 +445,7 @@ struct AllianceStrategyView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Who to talk to", systemImage: "bubble.left.and.bubble.right").font(.subheadline.bold())
-                    Text(name(first.id) + " · " + (first.contact(trials: report.trials)?.rawValue ?? ""))
+                    Text(name(first.id) + (learned.isEmpty ? " · Simulation" : " · Invitation model"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.glassRow(interactive: true)

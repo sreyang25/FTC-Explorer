@@ -14,7 +14,7 @@ nonisolated struct AllianceDraft {
         }
     }
 
-    struct Lineup: Sendable, Equatable {
+    struct Lineup: Sendable, Hashable {
         let number, lead: Int
         let partner: Int?
         var teams: [Int] { [lead] + [partner].compactMap { $0 } }

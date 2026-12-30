@@ -52,6 +52,11 @@ struct MatchDetailView: View {
                 }
             }
             .glassRow()
+            if let s = CompanionStore.shared.library["\(season)/\(event.code.uppercased())"] {
+                NavigationLink { StrategyBriefView(snapshot: s, match: match) } label: {
+                    Label("Match strategy & scouting", systemImage: "sportscourt")
+                }.glassRow()
+            } else { DownloadEventButton(event: event, season: season) }
             ForEach(Alliance.allCases, id: \.self) { side in
                 Section("\(side.rawValue) alliance") {
                     let members = match.members(side)
@@ -91,11 +96,16 @@ struct MatchDetailView: View {
         }
         .competitionList()
         .navigationTitle("Match details")
+        .toolbar {
+            ToolbarItem { AskButton(context: ScoutContext(season: season, event: event.code, match: match)) }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: scores.retry) {
             guard match.complete, let level = match.level else { return }
             await scores.run {
-                try await CompetitionStore.shared.scores(event.code, season: season, level: level)
+                if let saved = CompanionStore.shared.library["\(season)/\(event.code.uppercased())"]?.scoreFeeds?[level.rawValue],
+                   match.breakdown(in: saved) != nil { return saved }
+                return try await CompetitionStore.shared.scores(event.code, season: season, level: level)
             }
         }
     }

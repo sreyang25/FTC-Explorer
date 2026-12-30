@@ -4,6 +4,19 @@ import Supabase
 nonisolated struct FTCAPIService: Sendable {
     let client: SupabaseClient
 
+    private struct OutreachRequest: Encodable, Sendable {
+        let p_teams: [Int]
+        let p_start: String
+        let p_final: Bool
+        let p_cutoff: Double
+    }
+
+    func outreachSnapshot(teams: [Int], start: String, final: Bool, cutoff: Date) async throws -> Outreach.Snapshot? {
+        let request = OutreachRequest(p_teams: teams, p_start: start, p_final: final, p_cutoff: cutoff.timeIntervalSince1970)
+        let rows: [Outreach.Snapshot] = try await client.rpc("ftc_outreach", params: request).execute().value
+        return rows.first
+    }
+
     func draftSnapshot(season: Int, level: String, captains: Int, before day: String,
                        cutoff: Date) async throws -> PublishedDraftModel? {
         let rows: [PublishedDraftModel] = try await client.from("draft_models").select()

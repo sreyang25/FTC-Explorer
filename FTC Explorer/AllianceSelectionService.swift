@@ -14,6 +14,7 @@ nonisolated struct SelectionSnapshot: Sendable {
     var loadedAt: Date { timing.loadedAt }
     let issues: [String]
     let exclusions: Int
+    var savedStrategy: StrategyEventData? = nil
 }
 
 extension CompetitionStore {

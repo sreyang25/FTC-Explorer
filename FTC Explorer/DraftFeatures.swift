@@ -194,6 +194,7 @@ nonisolated struct DraftFeatures: Sendable {
         guard let count = captainCount(season: season, field: teams.count),
               teams.count == played.count, played.compactMap(\.rank) == Array(1...teams.count) else { return nil }
         let finalLineups = alliances.flatMap { $0.isEmpty ? nil : official($0, captains: count, participants: Set(teams)) }
+        if alliances?.isEmpty == false && finalLineups == nil { return nil }
         let trace = selections.isEmpty ? nil : replay(ranked: teams, captains: count, selections: selections)
         if let finalLineups, let trace, finalLineups != trace.lineups { return nil }
         guard let choices = trace?.invitations ?? finalLineups.flatMap({ acceptedTurns(ranked: teams, captains: count, lineups: $0) }) else { return nil }
